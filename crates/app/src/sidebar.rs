@@ -1,0 +1,210 @@
+use gpui::{
+    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+};
+
+use crate::nav::{self, NavRequest};
+use crate::player_view::WatchInfo;
+use crate::state::AppState;
+use crate::theme;
+use crate::userdata::HistoryKind;
+use crate::widgets::{self, Tooltip};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActivePage {
+    Browse,
+    Following,
+    Tv,
+    History,
+    Watch,
+    Other,
+}
+
+pub struct Sidebar {
+    app_state: Entity<AppState>,
+    pub active: ActivePage,
+    pub force_collapsed: bool,
+    pub squeezed: bool,
+}
+
+impl Sidebar {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let app_state = AppState::global(cx);
+        cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
+        Self { app_state, active: ActivePage::Browse, force_collapsed: false, squeezed: false }
+    }
+}
+
+struct LiveRow {
+    login: String,
+    name: String,
+    avatar: String,
+    game: String,
+    title: String,
+    viewers: u64,
+    thumbnail: String,
+    user_id: Option<String>,
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_dock(cx)
+    }
+}
+
+impl Sidebar {
+    fn render_dock(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let state = self.app_state.read(cx);
+        let collapsed = state.settings.layout.sidebar_collapsed || self.force_collapsed || self.squeezed;
+        let logged_in = state.is_logged_in();
+        let rows: Vec<LiveRow> = if logged_in {
+            let mut live = state.live.clone();
+            live.sort_by_key(|s| std::cmp::Reverse(s.viewer_count));
+            let f = &state.settings.following;
+            if !f.sort_by_viewers {
+                live.sort_by_key(|s| f.rank(&s.user_id));
+            }
+            live.into_iter()
+                .map(|s| LiveRow {
+                    avatar: state.users.get(&s.user_id).map(|u| u.profile_image_url.clone()).unwrap_or_default(),
+                    thumbnail: s.thumbnail(440, 248),
+                    login: s.user_login,
+                    name: s.user_name,
+                    game: s.game_name,
+                    title: s.title,
+                    viewers: s.viewer_count,
+                    user_id: Some(s.user_id),
+                })
+                .collect()
+        } else {
+            state
+                .popular
+                .iter()
+                .take(15)
+                .map(|s| LiveRow {
+                    login: s.login.clone(),
+                    name: s.display_name.clone(),
+                    avatar: s.avatar.clone(),
+                    game: s.game.clone(),
+                    title: s.title.clone(),
+                    viewers: s.viewers,
+                    thumbnail: s.thumbnail.clone(),
+                    user_id: None,
+                })
+                .collect()
+        };
+        self.live_index(rows, collapsed, if logged_in { "your regulars, in" } else { "open rooms" }, cx)
+    }
+
+    fn live_index(&self, rows: Vec<LiveRow>, collapsed: bool, title: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
+        let count = rows.len();
+        let app_state = self.app_state.clone();
+        div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme::bg())
+            .border_r_1()
+            .border_color(theme::border())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(44.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .when(collapsed, |d| d.justify_center().px_0())
+                    .when(!collapsed, |d| {
+                        d.child(mono(10.5).text_color(theme::text_dim()).child(title.to_uppercase()))
+                            .child(div().flex_1())
+                    })
+                    .child(mono(10.5).text_color(theme::text_muted()).child(format!("{count:02}"))),
+            )
+            .child(
+                div()
+                    .id("live-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(rows.into_iter().enumerate().map(|(i, r)| {
+                        let info = WatchInfo {
+                            kind: HistoryKind::Stream,
+                            id: r.login.clone(),
+                            channel_login: r.login.clone(),
+                            channel_name: r.name.clone(),
+                            channel_id: r.user_id.clone(),
+                            title: r.title.clone(),
+                            game: r.game.clone(),
+                            thumbnail: r.thumbnail.clone(),
+                            start: 0.0,
+                        };
+                        let tip_title = SharedString::from(format!("{} — {}", r.name, r.game));
+                        let tip_body = SharedString::from(r.title.clone());
+                        div()
+                            .id(("live", i))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(theme::border().opacity(0.6))
+                            .cursor_pointer()
+                            .hover(|st| st.bg(theme::surface_2()))
+                            .when(collapsed, |d| d.justify_center().px_0())
+                            .child(widgets::avatar(r.avatar, px(24.)))
+                            .when(!collapsed, |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(mono(12.5).text_color(theme::text()).child(widgets::fit_name_quiet(r.name.to_lowercase())))
+                                        .child(mono(10.5).text_color(theme::text_dim()).child(widgets::fit_quiet(r.game.to_lowercase()))),
+                                )
+                                .child(mono(10.5).text_color(theme::text_muted()).child(widgets::format_count(r.viewers)))
+                            })
+                            .tooltip(move |_, cx| Tooltip::with_subtitle(tip_title.clone(), tip_body.clone(), cx))
+                            .map(|d| nav::middle_click_new_tab(d, info.clone()))
+                            .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
+                    })),
+            )
+            .when(!self.squeezed, |d| {
+                d.child(
+                    mono(11.)
+                        .id("collapse")
+                        .flex()
+                        .items_center()
+                        .h(px(34.))
+                        .px_3()
+                        .border_t_1()
+                        .border_color(theme::border())
+                        .cursor_pointer()
+                        .text_color(theme::text_dim())
+                        .hover(|s| s.text_color(theme::text()))
+                        .when(collapsed, |d| d.justify_center().px_0())
+                        .child(if collapsed { "→" } else { "← fold" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.force_collapsed {
+                                this.force_collapsed = false;
+                                app_state.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.sidebar_collapsed = false));
+                            } else {
+                                app_state.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.sidebar_collapsed = !st.layout.sidebar_collapsed));
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+pub fn width(collapsed: bool) -> f32 {
+    if collapsed { 48. } else { 192. }
+}

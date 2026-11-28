@@ -1,0 +1,65 @@
+[package]
+name = "other-place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "A native Twitch player with a custom chat, built with gpui"
+publish = false
+
+[[bin]]
+name = "other-place"
+path = "src/main.rs"
+
+[dependencies]
+rand.workspace = true
+twitch = { path = "../twitch" }
+player = { path = "../player" }
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+url.workspace = true
+chrono.workspace = true
+bytes.workspace = true
+gpui = "0.2.2"
+dirs = "6"
+unicode-segmentation = "1"
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+http = "1"
+open = "5"
+keyring = "4.2"
+sha2 = "0.10"
+
+# Alert sounds play through the app's own output (src/sound/output.rs): the
+# freedesktop theme is Ogg Vorbis, Windows' sounds are WAV.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cpal = "0.16"
+symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "wav", "pcm", "adpcm"] }
+
+# The updater unpacks Linux builds (src/updates.rs); desktop notifications go
+# over D-Bus (src/notify/dbus.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+tar = "0.4"
+flate2 = "1"
+zbus = "5"
+# mallopt (src/main.rs).
+libc = "0.2"
+
+# Toast notifications (src/notify/toast.rs).
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
+windows-registry = "0.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-video = { version = "0.4.3", features = ["metal"] }
+block = "0.1"
+objc = "0.2"
+raw-window-handle = "0.6"

@@ -1,0 +1,198 @@
+# Builds Other Place for Linux and Windows (x86_64) and macOS (universal:
+# Apple Silicon + Intel).
+#
+# - Every push to main replaces the `dev` prerelease with the new build. The
+#   run number is the build number: compiled in as OTHER_PLACE_BUILD and
+#   published as the release name "Build <n>", which is how installed copies
+#   tell that a build is newer. Linux and Windows dev builds install newer
+#   ones themselves (crates/app/src/updates.rs).
+# - Every pushed tag v* (e.g. v0.1.0, matching the version in Cargo.toml)
+#   publishes a release of that name. Release builds carry no build number:
+#   they only tell the user when a newer release is out.
+# - Run from the Actions tab on another branch, it only checks the build.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Empty for tags: release builds don't follow the dev release.
+  OTHER_PLACE_BUILD: ${{ !startsWith(github.ref, 'refs/tags/') && github.run_number || '' }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config cmake clang \
+            libasound2-dev libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libxcb1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p other-place
+
+      - name: Test
+        run: cargo test --release --locked --workspace
+
+      - name: Package
+        run: |
+          mkdir -p dist/other-place
+          # Function names stay for crash notes; the line tables (over 200 MB
+          # here) don't ship, as with the macOS app.
+          strip --strip-debug -o dist/other-place/other-place target/release/other-place
+          cp crates/app/assets/icon/dock/frog.png dist/other-place/other-place.png
+          cp scripts/linux-update.sh dist/other-place/
+          tar -C dist -czf other-place-linux-x86_64.tar.gz other-place
+          dist/other-place/other-place --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: other-place-linux-x86_64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p other-place
+
+      - name: Test
+        run: cargo test --release --locked --workspace
+
+      - name: Package
+        shell: bash
+        run: |
+          cp target/release/other-place.exe other-place-windows-x86_64.exe
+          ./other-place-windows-x86_64.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: other-place-windows-x86_64.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --locked --workspace --target aarch64-apple-darwin
+
+      - name: Build and package
+        # Signed ad hoc (no developer account), so not notarized: see the
+        # release notes for opening it the first time.
+        env:
+          CARGO_FLAGS: --locked
+        run: |
+          scripts/bundle-macos.sh --universal --package
+          lipo -archs "target/release/Other Place.app/Contents/MacOS/other-place"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/other-place-macos-universal.zip
+            dist/other-place-macos-universal.dmg
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-dev:
+    # Builds of other branches (run from the Actions tab) are checks only:
+    # installed copies update from the `dev` release, so only main replaces it.
+    if: github.ref == 'refs/heads/main'
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Replace the dev release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          gh release delete dev --cleanup-tag --yes -R "$GITHUB_REPOSITORY" || true
+          {
+            printf 'Development build of %s.\n\n%s\n\n' "$GITHUB_SHA" "$SUBJECT"
+            cat .github/release-notes.md
+          } > notes.md
+          gh release create dev dist/* -R "$GITHUB_REPOSITORY" \
+            --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Build $OTHER_PLACE_BUILD" --notes-file notes.md
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(cat .github/release-notes.md)
+          gh release create "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "Other Place ${GITHUB_REF_NAME#v}" \
+            --notes "$notes" --generate-notes

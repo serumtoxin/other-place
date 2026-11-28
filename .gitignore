@@ -1,0 +1,26 @@
+# Build output
+/target
+/dist/
+*.dmg
+*.zip
+*.tar.gz
+
+# OS and editor junk
+.DS_Store
+**/.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.fleet/
+.zed/
+*.swp
+*~
+
+# Logs and local environment
+*.log
+.env
+.env.*
+
+# Local development notes and tooling
+.claude/
+CLAUDE.md

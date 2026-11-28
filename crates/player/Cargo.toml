@@ -1,0 +1,55 @@
+[package]
+name = "player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "HLS player for Other Place: Twitch stream access, demuxing, hardware and software decoding, audio output"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+url.workspace = true
+rand.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+openh264 = "0.9"
+symphonia = { version = "0.5", default-features = false, features = ["aac"] }
+cpal = "0.16"
+yuv = "0.8"
+mp4 = "0.14"
+
+[dev-dependencies]
+env_logger.workspace = true
+openh264 = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-video = { version = "0.4.3", features = ["metal"] }
+core-foundation = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# libva is opened at run time (`src/vaapi/ffi.rs`), so the program starts
+# without it and decodes in software there.
+libloading = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+# Media Foundation's H.264 decoder on a Direct3D 11 device (`src/mf.rs`).
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_MediaFoundation",
+    # Shared texture handles for pictures handed to gpui (`IDXGIResource1::CreateSharedHandle`).
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+] }

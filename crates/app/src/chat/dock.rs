@@ -1,0 +1,604 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, AnyView, App, AppContext, Context, Entity, Focusable, Global, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, Render, StatefulInteractiveElement,
+    StyleRefinement, Styled, Subscription, Window, div, prelude::*, px,
+};
+
+use super::view::{ChatSource, ChatView, ChatViewEvent};
+use crate::nav::{self, NavRequest};
+use crate::player_view::WatchInfo;
+use crate::settings::ChatTab;
+use crate::state::AppState;
+use crate::theme;
+use crate::userdata::HistoryKind;
+use crate::widgets::input::{InputEvent, TextInput, text_field};
+use crate::widgets::{self, icon, icon_button};
+
+struct GlobalChatDock(Entity<ChatDock>);
+impl Global for GlobalChatDock {}
+
+struct Watching {
+    key: String,
+    channel: String,
+    label: String,
+    chat: Option<Entity<ChatView>>,
+    in_tab: Option<u64>,
+}
+
+pub struct ChatDock {
+    app_state: Entity<AppState>,
+    selected: usize,
+    following_playback: bool,
+    jump: bool,
+    pool: HashMap<u64, Entity<ChatView>>,
+    watching: Option<Watching>,
+    renaming: Option<(usize, Entity<TextInput>, Subscription)>,
+    adding: Option<(Entity<TextInput>, Subscription)>,
+    menu: Option<(usize, Point<Pixels>)>,
+    chat_subs: HashMap<gpui::EntityId, Subscription>,
+    _subs: Vec<Subscription>,
+}
+
+pub fn init(window: &mut Window, cx: &mut App) -> Entity<ChatDock> {
+    let dock = cx.new(|cx| ChatDock::new(window, cx));
+    cx.set_global(GlobalChatDock(dock.clone()));
+    dock
+}
+
+impl ChatDock {
+    pub fn try_global(cx: &App) -> Option<Entity<ChatDock>> {
+        cx.try_global::<GlobalChatDock>().map(|g| g.0.clone())
+    }
+
+    pub fn global(cx: &App) -> Entity<ChatDock> {
+        cx.global::<GlobalChatDock>().0.clone()
+    }
+
+    pub fn stop(cx: &mut App) {
+        if cx.has_global::<GlobalChatDock>() {
+            cx.remove_global::<GlobalChatDock>();
+        }
+    }
+
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let app_state = AppState::global(cx);
+        let subs = vec![cx.observe_in(&app_state, window, |this: &mut ChatDock, _, window, cx| {
+            this.sync_pool(window, cx);
+            cx.notify();
+        })];
+        let mut dock = Self {
+            app_state,
+            selected: 0,
+            following_playback: false,
+            jump: false,
+            pool: HashMap::new(),
+            watching: None,
+            renaming: None,
+            adding: None,
+            menu: None,
+            chat_subs: HashMap::new(),
+            _subs: subs,
+        };
+        dock.sync_pool(window, cx);
+        dock
+    }
+
+    fn tabs(&self, cx: &App) -> Vec<ChatTab> {
+        self.app_state.read(cx).settings.chat.tabs.clone()
+    }
+
+    fn tab_count(&self, cx: &App) -> usize {
+        self.tabs(cx).len() + 1
+    }
+
+    fn watch_chat(&mut self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
+        let sub = cx.subscribe(chat, |_, _, ev: &ChatViewEvent, cx| match ev {
+            ChatViewEvent::OpenProfile(login) => nav::navigate(cx, NavRequest::Profile(login.clone())),
+        });
+        self.chat_subs.insert(chat.entity_id(), sub);
+    }
+
+    fn sync_pool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.tabs(cx);
+        if tabs.iter().any(|t| t.id == 0) {
+            self.update_tabs(cx, |tabs| {
+                let mut next = tabs.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+                for t in tabs.iter_mut().filter(|t| t.id == 0) {
+                    t.id = next;
+                    next += 1;
+                }
+            });
+            return;
+        }
+        for tab in &tabs {
+            if tab.channels.is_empty() || self.pool.contains_key(&tab.id) {
+                continue;
+            }
+            let playing = self
+                .watching
+                .as_mut()
+                .filter(|w| tab.channels.len() == 1 && w.key == format!("live:{}", tab.channels[0]) && w.chat.is_some())
+                .and_then(|w| {
+                    w.in_tab = Some(tab.id);
+                    w.chat.take()
+                });
+            let chat = playing.unwrap_or_else(|| cx.new(|cx| ChatView::new_combined(tab.channels.clone(), window, cx)));
+            self.watch_chat(&chat, cx);
+            self.pool.insert(tab.id, chat);
+        }
+        let ids: Vec<u64> = tabs.iter().map(|t| t.id).collect();
+        self.pool.retain(|k, _| ids.contains(k));
+        if let Some(w) = self.watching.as_mut().filter(|w| w.in_tab.is_some_and(|id| !ids.contains(&id))) {
+            w.in_tab = None;
+            let channel = w.channel.clone();
+            let chat = cx.new(|cx| ChatView::new_combined(vec![channel], window, cx));
+            w.chat = Some(chat.clone());
+            self.watch_chat(&chat, cx);
+        }
+        let live: Vec<gpui::EntityId> = self
+            .pool
+            .values()
+            .map(|c| c.entity_id())
+            .chain(self.watching.as_ref().and_then(|w| w.chat.as_ref()).map(|c| c.entity_id()))
+            .collect();
+        self.chat_subs.retain(|id, _| live.contains(id));
+        self.selected = self.selected.min(tabs.len());
+    }
+
+    pub fn set_watching(&mut self, info: Option<&WatchInfo>, player: Option<Arc<player::Player>>, window: &mut Window, cx: &mut Context<Self>) {
+        let jump = std::mem::take(&mut self.jump);
+        let Some(info) = info.filter(|i| !i.channel_login.is_empty()) else {
+            if self.watching.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let channel = info.channel_login.to_lowercase();
+        let (key, source) = match info.kind {
+            HistoryKind::Stream => (format!("live:{channel}"), ChatSource::Live),
+            HistoryKind::Vod => (format!("vod:{}", info.id), ChatSource::Vod(info.id.clone())),
+            HistoryKind::Clip => (format!("clip:{}", info.id), ChatSource::Clip(info.id.clone())),
+        };
+        let label = if info.channel_name.is_empty() { channel.clone() } else { info.channel_name.clone() };
+        if let Some(w) = self.watching.as_mut().filter(|w| w.key == key) {
+            w.label = label;
+            let in_tab = w.in_tab;
+            if jump {
+                self.selected = in_tab.and_then(|id| self.tabs(cx).iter().position(|t| t.id == id)).map_or(0, |i| i + 1);
+                self.following_playback = self.selected != 0;
+            }
+            cx.notify();
+            return;
+        }
+        let reuse = self.app_state.read(cx).settings.chat.reuse_open_chats;
+        let open_tab = (source == ChatSource::Live && reuse)
+            .then(|| self.tabs(cx).iter().position(|t| t.channels == [channel.clone()]))
+            .flatten();
+        let follow = jump || self.selected == 0 || self.following_playback || self.watching.is_none();
+        if let Some(i) = open_tab {
+            let id = self.tabs(cx)[i].id;
+            self.watching = Some(Watching { key, channel, label, chat: None, in_tab: Some(id) });
+            if follow {
+                self.selected = i + 1;
+                self.following_playback = true;
+            }
+            cx.notify();
+            return;
+        }
+        if follow {
+            self.selected = 0;
+            self.following_playback = false;
+        }
+        let room = info.channel_id.clone();
+        let chat = match (source, player) {
+            (ChatSource::Live, _) => cx.new(|cx| ChatView::new_combined(vec![channel.clone()], window, cx)),
+            (source, Some(player)) => cx.new(|cx| ChatView::new(&channel, room, source, player, window, cx)),
+            _ => return,
+        };
+        self.watch_chat(&chat, cx);
+        self.watching = Some(Watching { key, channel, label, chat: Some(chat), in_tab: None });
+        cx.notify();
+    }
+
+    pub fn set_watching_combined(&mut self, channels: &[String], label: String, window: &mut Window, cx: &mut Context<Self>) {
+        let jump = std::mem::take(&mut self.jump);
+        let Some(first) = channels.first() else { return };
+        let key = format!("multi:{}", channels.join(","));
+        let follow = jump || self.selected == 0 || self.following_playback || self.watching.is_none();
+        if follow {
+            self.selected = 0;
+            self.following_playback = false;
+        }
+        if let Some(w) = self.watching.as_mut().filter(|w| w.key == key) {
+            w.label = label;
+            cx.notify();
+            return;
+        }
+        let chat = cx.new(|cx| ChatView::new_combined(channels.to_vec(), window, cx));
+        self.watch_chat(&chat, cx);
+        self.watching = Some(Watching { key, channel: first.clone(), label, chat: Some(chat), in_tab: None });
+        cx.notify();
+    }
+
+    pub fn jump_to_playing(&mut self) {
+        self.jump = true;
+    }
+
+    pub fn player_stopped(&mut self, cx: &mut Context<Self>) {
+        if self.watching.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn has_chat(&self, channel: &str) -> bool {
+        self.watching.as_ref().is_some_and(|w| w.channel == channel)
+    }
+
+    pub fn watching_channel(&self) -> Option<String> {
+        self.watching.as_ref().filter(|w| w.key.starts_with("live:")).map(|w| w.channel.clone())
+    }
+
+    pub fn set_watching_name(&mut self, channel: &str, name: &str, cx: &mut Context<Self>) {
+        if let Some(w) = self.watching.as_mut().filter(|w| w.channel.eq_ignore_ascii_case(channel)) {
+            w.label = name.to_string();
+            cx.notify();
+        }
+    }
+
+    pub fn refresh_chats(&mut self, cx: &mut Context<Self>) {
+        for chat in self.pool.values().chain(self.watching.as_ref().and_then(|w| w.chat.as_ref())) {
+            chat.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    pub fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(chat) = self.current_chat(cx) {
+            chat.update(cx, |c, cx| c.open_search(window, cx));
+        }
+    }
+
+    pub fn cycle(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let n = self.tab_count(cx);
+        self.selected = if forward { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
+        self.following_playback = false;
+        cx.notify();
+    }
+
+    pub fn current_chat(&self, cx: &App) -> Option<Entity<ChatView>> {
+        if self.selected == 0 {
+            return self.watching.as_ref().and_then(|w| w.chat.clone());
+        }
+        let tab = self.tabs(cx).get(self.selected - 1)?.clone();
+        self.pool.get(&tab.id).cloned()
+    }
+
+    fn update_tabs(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Vec<ChatTab>)) {
+        self.app_state.update(cx, |s, cx| s.update_settings(cx, |st| f(&mut st.chat.tabs)));
+    }
+
+    fn add_tab(&mut self, spec: &str, cx: &mut Context<Self>) {
+        let channels: Vec<String> = spec
+            .split([',', ' ', '+'])
+            .map(|c| c.trim().trim_start_matches('#').to_lowercase())
+            .filter(|c| !c.is_empty())
+            .fold(Vec::new(), |mut v, c| {
+                if !v.contains(&c) {
+                    v.push(c);
+                }
+                v
+            });
+        if channels.is_empty() {
+            return;
+        }
+        let id = self.tabs(cx).iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        self.update_tabs(cx, |tabs| tabs.push(ChatTab { id, channels, name: None }));
+        self.selected = self.tab_count(cx) - 1;
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix == 0 {
+            return;
+        }
+        self.update_tabs(cx, |tabs| {
+            if ix - 1 < tabs.len() {
+                tabs.remove(ix - 1);
+            }
+        });
+        if self.selected >= ix {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        cx.notify();
+    }
+
+    fn start_rename(&mut self, ix: usize, current: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new("Tab name", cx);
+            i.max_len = Some(32);
+            i.set_text(current, cx);
+            i
+        });
+        let sub = cx.subscribe_in(&input, window, move |this: &mut ChatDock, input, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Submit | InputEvent::Blurred | InputEvent::Escape) {
+                if *ev != InputEvent::Escape {
+                    let name = input.read(cx).text().trim().to_string();
+                    let name = (!name.is_empty()).then_some(name);
+                    this.update_tabs(cx, |tabs| {
+                        if let Some(t) = ix.checked_sub(1).and_then(|i| tabs.get_mut(i)) {
+                            t.name = name;
+                        }
+                    });
+                }
+                this.renaming = None;
+                cx.notify();
+            }
+        });
+        window.focus(&input.focus_handle(cx));
+        self.renaming = Some((ix, input, sub));
+        cx.notify();
+    }
+
+    fn toggle_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.adding.take().is_some() || crate::clicks::just_dismissed("dock-add") {
+            cx.notify();
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new("Channel, or several: a, b, c", cx));
+        let sub = cx.subscribe_in(&input, window, |this: &mut ChatDock, input, ev: &InputEvent, _, cx| match ev {
+            InputEvent::Submit => {
+                let spec = input.read(cx).text().to_string();
+                this.adding = None;
+                this.add_tab(&spec, cx);
+            }
+            InputEvent::Escape => {
+                this.adding = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        window.focus(&input.focus_handle(cx));
+        self.adding = Some((input, sub));
+        cx.notify();
+    }
+
+    fn render_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.app_state.read(cx).settings.chat.clone();
+        let mut labels: Vec<(String, bool)> = vec![("Now Playing".into(), true)];
+        labels.extend(settings.tabs.iter().map(|t| (t.label(), false)));
+        let renaming = self.renaming.as_ref().map(|(i, input, _)| (*i, input.clone()));
+        let selected = self.selected;
+        let playing: gpui::SharedString = match &self.watching {
+            Some(w) => format!("Now playing: {}", w.label).into(),
+            None => "Chat of whatever you're watching".into(),
+        };
+
+        let tabs: Vec<AnyElement> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, pinned))| {
+                let active = i == selected;
+                if let Some((_, input)) = renaming.as_ref().filter(|(r, _)| *r == i) {
+                    return div().w(px(120.)).child(text_field(input, window, cx).h(px(24.)).px_2()).into_any_element();
+                }
+                div()
+                    .id(("chat-tab", i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .h(px(26.))
+                    .px_2()
+                    .border_b(px(2.))
+                    .border_color(if active { theme::accent() } else { gpui::transparent_black() })
+                    .text_color(if active { theme::text() } else { theme::text_muted() })
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(theme::text()))
+                    .when(pinned, |d| {
+                        let tip = playing.clone();
+                        let name: gpui::SharedString = label.clone().into();
+                        d.child(icon("play").size_3().text_color(theme::accent()))
+                            .tooltip(move |_, cx| widgets::Tooltip::with_subtitle(tip.clone(), name.clone(), cx))
+                    })
+                    .child(
+                        div().max_w(px(140.)).font_family(theme::mono_font()).text_size(px(11.)).child(if pinned {
+                            widgets::fit_name_quiet(label.to_lowercase()).into_any_element()
+                        } else {
+                            widgets::fit_name("chat-tab-name", label.to_lowercase()).into_any_element()
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = i;
+                        this.following_playback = false;
+                        cx.notify();
+                    }))
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        this.menu = Some((i, e.position));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .id("chat-tab-bar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .bg(theme::chat_surface())
+            .border_b_1()
+            .border_color(theme::border())
+            .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
+            .child(
+                icon_button("add-chat-tab", "plus", cx.listener(|this, _, window, cx| this.toggle_add(window, cx)))
+                    .tooltip(|_, cx| widgets::Tooltip::view("New chat tab", cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (ix, pos) = self.menu?;
+        if ix == 0 {
+            return None;
+        }
+        let label = self.tabs(cx).get(ix - 1).map(|t| t.label()).unwrap_or_default();
+        let item = |id: &'static str, icon_name: &'static str, text: &'static str| {
+            let hovered = crate::hover::is(&id.into());
+            crate::hover::track(div().id(id), id.into())
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .text_sm()
+                .text_color(theme::text())
+                .cursor_pointer()
+                .rounded(theme::radius_sm())
+                .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
+                .child(icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
+                .child(text)
+        };
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("chat-tab-menu")
+                        .occlude()
+                        .w(px(180.))
+                        .py_1()
+                        .rounded(theme::radius_sm())
+                        .bg(theme::surface_2())
+                        .border(px(theme::border_w()))
+                        .border_color(theme::border())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        }))
+                        .child(item("tab-rename", "note", "Rename").on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            this.start_rename(ix, label.clone(), window, cx);
+                        })))
+                        .when(ix > 0, |d| {
+                            d.child(item("tab-close", "x", "Close tab").on_click(cx.listener(move |this, _, _, cx| {
+                                this.menu = None;
+                                this.close_tab(ix, cx);
+                            })))
+                        }),
+                ),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    fn render_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (input, _) = self.adding.as_ref()?;
+        let input = input.clone();
+        Some(
+            div()
+                .id("chat-add-tab")
+                .occlude()
+                .absolute()
+                .top(px(36.))
+                .left_1()
+                .right_1()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(theme::radius_sm())
+                .bg(theme::surface_2())
+                .border(px(theme::border_w()))
+                .border_color(theme::border())
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    crate::clicks::dismissed("dock-add");
+                    this.adding = None;
+                    cx.notify();
+                }))
+                .child(widgets::section_title("New chat tab"))
+                .child(text_field(&input, window, cx).h(px(30.)).px_3())
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_dim())
+                        .child("One channel opens its chat. Several (a, b, c) open a combined chat: all messages in one list, each marked with its channel."),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for ChatDock {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let chat = self.current_chat(cx);
+        let in_tab = (self.selected == 0)
+            .then(|| self.watching.as_ref().and_then(|w| w.in_tab.map(|id| (id, w.label.clone()))))
+            .flatten()
+            .and_then(|(id, label)| self.tabs(cx).iter().position(|t| t.id == id).map(|i| (i, label)));
+        let body = match chat {
+            Some(chat) => AnyView::from(chat).cached(StyleRefinement::default().size_full()).into_any_element(),
+            None if in_tab.is_some() => {
+                let (i, label) = in_tab.unwrap();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_6()
+                    .child(div().w_full().text_sm().text_center().text_color(theme::text_muted()).child(format!("{label}'s chat is already open in its own tab.")))
+                    .child(widgets::button("go-to-tab", "Go to tab", widgets::ButtonStyle::Secondary, cx.listener(move |this, _, _, cx| {
+                        this.selected = i + 1;
+                        cx.notify();
+                    })))
+                    .into_any_element()
+            }
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .child(
+                    if self.selected == 0 {
+                        let text = "The room is quiet. This tab shows the chat of whatever you watch; use + to drop into any channel's chat.";
+                        widgets::empty_state_with(widgets::ink::off_air(110.), text)
+                    } else {
+                        widgets::empty_state("Loading…")
+                    }
+                    .w_full(),
+                )
+                .into_any_element(),
+        };
+        let bare = theme::chat_chrome_hidden();
+        let tab_bar = (!bare).then(|| self.render_tab_bar(window, cx));
+        let add = if bare { None } else { self.render_add(window, cx) };
+        let menu = if bare { None } else { self.render_menu(cx) };
+        div()
+            .id("chat-dock")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(tab_bar)
+            .child(div().flex_1().min_h_0().child(body))
+            .children(add)
+            .children(menu)
+    }
+}
+
+impl Focusable for ChatDock {
+    fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        match self.current_chat(cx) {
+            Some(c) => c.focus_handle(cx),
+            None => cx.focus_handle(),
+        }
+    }
+}

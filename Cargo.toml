@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = ["crates/twitch", "crates/player", "crates/app"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/serumtoxin/other-place"
+homepage = "https://github.com/serumtoxin/other-place"
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "blocking", "stream"] }
+futures = "0.3"
+parking_lot = "0.12"
+crossbeam-channel = "0.5"
+url = "2"
+rand = "0.9"
+chrono = { version = "0.4", features = ["serde"] }
+bytes = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+debug = "line-tables-only"
+
+# gpui 0.2.2, taffy 0.9.0 (gpui's layout engine) and blade-graphics 0.7.1
+# (gpui's Vulkan renderer on Linux) with local changes, each marked
+# "Other Place" (listed in THIRD-PARTY.md).
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+taffy = { path = "vendor/taffy" }
+blade-graphics = { path = "vendor/blade-graphics" }

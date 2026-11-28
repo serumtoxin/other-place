@@ -1,0 +1,733 @@
+use gpui::{
+    AnyView, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, Render, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
+};
+
+use crate::nav::{self, NavRequest};
+use crate::pages::browse::{BrowsePage, CategoryPage};
+use crate::pages::following::FollowingPage;
+use crate::pages::history::HistoryPage;
+use crate::pages::profile::ProfilePage;
+use crate::pages::settings::SettingsPage;
+use crate::pages::watch::{WatchEvent, WatchPage};
+use crate::player_view::WatchInfo;
+use crate::sidebar::{ActivePage, Sidebar};
+use crate::state::AppState;
+use crate::theme;
+use crate::topbar::TopBar;
+use crate::userdata::HistoryKind;
+
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette]);
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        KeyBinding::new("secondary-[", GoBack, None),
+        KeyBinding::new("alt-left", GoBack, Some("Root")),
+        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new("ctrl-tab", NextChatTab, None),
+        KeyBinding::new("ctrl-shift-tab", PrevChatTab, None),
+        KeyBinding::new("ctrl-f", SearchChat, None),
+        KeyBinding::new("cmd-f", SearchChat, None),
+        KeyBinding::new("escape", CloseSettings, Some("Root")),
+        KeyBinding::new("secondary-,", crate::root::OpenSettings, None),
+        KeyBinding::new("secondary-k", TogglePalette, None),
+    ]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Route {
+    Browse,
+    Category(String),
+    Following,
+    Tv,
+    History,
+    Profile(String),
+    Watch,
+}
+
+pub struct Root {
+    route: Route,
+    back_stack: Vec<Route>,
+    topbar: Entity<TopBar>,
+    sidebar: Entity<Sidebar>,
+    browse: Entity<BrowsePage>,
+    category: Option<Entity<CategoryPage>>,
+    following: Entity<FollowingPage>,
+    history: Entity<HistoryPage>,
+    settings: Entity<SettingsPage>,
+    focus: gpui::FocusHandle,
+    resizing_chat: bool,
+    settings_open: bool,
+    tv: Entity<crate::pages::tv::TvPage>,
+    profile: Option<Entity<ProfilePage>>,
+    watch: Entity<WatchPage>,
+    splash: bool,
+    dose: std::time::Duration,
+    watching_since: Option<std::time::Instant>,
+    palette: Entity<crate::palette::Palette>,
+}
+
+fn debug_open_request(target: &str) -> Option<NavRequest> {
+    let info = |kind, spec: &str| {
+        let (spec, start) = spec.split_once('@').map_or((spec, 0.0), |(s, t)| (s, t.parse().unwrap_or(0.0)));
+        let (id, login) = spec.split_once(':').unwrap_or((spec, ""));
+        WatchInfo { kind, id: id.to_string(), start, ..WatchInfo::live(login) }
+    };
+    match target.split_once(':')? {
+        ("watch", c) => Some(NavRequest::Watch(WatchInfo::live(c))),
+        ("profile", c) => Some(NavRequest::Profile(c.to_string())),
+        ("vod", id) => Some(NavRequest::Watch(info(HistoryKind::Vod, id))),
+        ("clip", slug) => Some(NavRequest::Watch(info(HistoryKind::Clip, slug))),
+        ("category", name) => Some(NavRequest::Category(name.to_string())),
+        ("page", "browse") => Some(NavRequest::Browse),
+        ("page", "following") => Some(NavRequest::Following),
+        ("page", "tv") => Some(NavRequest::Tv),
+        ("page", "history") => Some(NavRequest::History),
+        ("page", "settings") => Some(NavRequest::Settings),
+        _ => None,
+    }
+}
+
+impl Root {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let nav_hub = nav::init(cx);
+        cx.subscribe_in(&nav_hub, window, |this: &mut Root, _, req: &NavRequest, window, cx| {
+            this.navigate(req.clone(), window, cx)
+        })
+        .detach();
+        let app_state = AppState::global(cx);
+        let appearance = window.appearance();
+        app_state.update(cx, |s, cx| s.set_system_appearance(appearance, cx));
+        window
+            .observe_window_appearance(move |window, cx| {
+                let appearance = window.appearance();
+                app_state.update(cx, |s, cx| s.set_system_appearance(appearance, cx));
+            })
+            .detach();
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
+        crate::chat::dock::init(window, cx);
+        let watch = cx.new(|cx| WatchPage::new(window, cx));
+        cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()).detach();
+        let tv = cx.new(crate::pages::tv::TvPage::new);
+        cx.subscribe(&tv, |_, _, _: &crate::pages::tv::TvEvent, cx| cx.notify()).detach();
+        cx.subscribe_in(&watch, window, |this: &mut Root, _, ev: &WatchEvent, window, cx| {
+            match ev {
+                WatchEvent::PipClosed if this.route != Route::Watch => this.watch.update(cx, |w, cx| w.stop(window, cx)),
+                WatchEvent::ReturnFromPip => this.set_route(Route::Watch, true, window, cx),
+                WatchEvent::TabsChanged => this.sync_watching(cx),
+                WatchEvent::Closed => {
+                    this.go_back(&GoBack, window, cx);
+                    if this.route == Route::Watch {
+                        this.set_route(Route::Browse, true, window, cx);
+                    }
+                }
+                _ => {}
+            }
+            cx.notify();
+        })
+        .detach();
+
+        let open = std::env::var("OTHER_PLACE_OPEN").ok();
+        let list = |prefix: &str| open.as_deref().and_then(|v| v.strip_prefix(prefix)).map(|s| s.split(',').map(str::to_string).collect::<Vec<_>>());
+        if let Some(chans) = list("multi:") {
+            cx.defer_in(window, move |this: &mut Root, window, cx| {
+                this.navigate(NavRequest::Watch(WatchInfo::live(&chans[0])), window, cx);
+                for c in &chans[1..] {
+                    this.watch.update(cx, |w, cx| w.add_stream(c, window, cx));
+                }
+            });
+        } else if let Some(chans) = list("tabs:") {
+            cx.defer_in(window, move |this: &mut Root, window, cx| {
+                this.navigate(NavRequest::Watch(WatchInfo::live(&chans[0])), window, cx);
+                for c in &chans[1..] {
+                    this.navigate(NavRequest::WatchInNewTab(WatchInfo::live(c)), window, cx);
+                }
+            });
+        } else if let Some(req) = open.as_deref().and_then(debug_open_request) {
+            cx.defer_in(window, move |this: &mut Root, window, cx| this.navigate(req, window, cx));
+        }
+
+        let logged_in = AppState::global(cx).read(cx).token.is_some();
+        let route = if logged_in { Route::Following } else { Route::Browse };
+        let sidebar = cx.new(Sidebar::new);
+        let start_active = active_page(&route);
+        sidebar.update(cx, |s, _| s.active = start_active);
+        let splash = true;
+        cx.spawn(async move |this: gpui::WeakEntity<Root>, cx: &mut gpui::AsyncApp| {
+            cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
+            this.update(cx, |r, cx| {
+                r.splash = false;
+                cx.notify();
+            })
+            .ok();
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let palette = cx.new(|cx| crate::palette::Palette::new(window, cx));
+        cx.subscribe_in(&palette, window, |this: &mut Root, _, _: &crate::palette::PaletteEvent, window, cx| {
+            window.focus(&this.focus);
+            cx.notify();
+        })
+        .detach();
+        Self {
+            palette,
+            splash,
+            dose: std::time::Duration::ZERO,
+            watching_since: None,
+            route,
+            back_stack: Vec::new(),
+            topbar: cx.new(|cx| {
+                let mut t = TopBar::new(window, cx);
+                t.active = start_active;
+                t.watching = watch.read(cx).has_tabs(cx);
+                t
+            }),
+            sidebar,
+            browse: cx.new(BrowsePage::new),
+            category: None,
+            following: cx.new(|cx| FollowingPage::new(window, cx)),
+            history: cx.new(HistoryPage::new),
+            focus: cx.focus_handle(),
+            resizing_chat: false,
+            settings_open: false,
+            tv,
+            settings: cx.new(|cx| SettingsPage::new(window, cx)),
+            profile: None,
+            watch,
+        }
+    }
+
+    fn set_route(&mut self, route: Route, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if route == self.route {
+            return;
+        }
+        if self.route == Route::Tv && route != Route::Tv {
+            self.tv.update(cx, |t, cx| t.leave(cx));
+        }
+        if route == Route::Watch && self.tv.read(cx).in_pip() {
+            self.tv.update(cx, |t, cx| t.stop(cx));
+        }
+        if route == Route::Tv {
+            if self.route == Route::Watch || self.watch.read(cx).in_pip() {
+                self.watch.update(cx, |w, cx| w.stop(window, cx));
+            }
+            self.tv.update(cx, |t, cx| t.start(window, cx));
+        }
+        if self.route == Route::Watch && route != Route::Watch {
+            if self.watch.read(cx).in_pip() {
+                self.watch.update(cx, |w, cx| {
+                    if w.theater {
+                        w.toggle_theater(cx);
+                    }
+                });
+            } else {
+                self.watch.update(cx, |w, cx| w.stop(window, cx));
+            }
+        }
+        match &route {
+            Route::Profile(login) => {
+                if !self.profile.as_ref().is_some_and(|p| p.read(cx).login == *login) {
+                    let login = login.clone();
+                    self.profile = Some(cx.new(|cx| ProfilePage::new(&login, cx)));
+                }
+            }
+            Route::Category(name) => {
+                if !self.category.as_ref().is_some_and(|p| p.read(cx).name == *name) {
+                    let name = name.clone();
+                    self.category = Some(cx.new(|cx| CategoryPage::new(&name, cx)));
+                }
+            }
+            _ => {}
+        }
+        if push {
+            let prev = std::mem::replace(&mut self.route, route);
+            self.back_stack.push(prev);
+            if self.back_stack.len() > 50 {
+                self.back_stack.remove(0);
+            }
+        } else {
+            self.route = route;
+        }
+        let active = active_page(&self.route);
+        let watching = self.route == Route::Watch;
+        match (watching, self.watching_since) {
+            (true, None) => self.watching_since = Some(std::time::Instant::now()),
+            (false, Some(t)) => {
+                self.dose += t.elapsed();
+                self.watching_since = None;
+            }
+            _ => {}
+        }
+        self.sidebar.update(cx, |s, cx| {
+            s.active = active;
+            s.force_collapsed = watching;
+            cx.notify();
+        });
+        let can_go_back = !self.back_stack.is_empty();
+        let has_tabs = self.watch.read(cx).has_tabs(cx);
+        self.topbar.update(cx, |t, cx| {
+            t.can_go_back = can_go_back;
+            t.active = active;
+            t.watching = has_tabs;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn navigate(&mut self, req: NavRequest, window: &mut Window, cx: &mut Context<Self>) {
+        match req {
+            NavRequest::Browse => self.set_route(Route::Browse, true, window, cx),
+            NavRequest::Category(name) => self.set_route(Route::Category(name), true, window, cx),
+            NavRequest::Following => self.set_route(Route::Following, true, window, cx),
+            NavRequest::Tv => self.set_route(Route::Tv, true, window, cx),
+            NavRequest::ToggleChat => {
+                let app = AppState::global(cx);
+                app.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.chat_visible = !st.layout.chat_visible));
+                cx.notify();
+            }
+            NavRequest::History => self.set_route(Route::History, true, window, cx),
+            NavRequest::Settings => {
+                self.settings_open = !self.settings_open;
+                cx.notify();
+            }
+            NavRequest::Profile(login) => self.set_route(Route::Profile(login.to_lowercase()), true, window, cx),
+            NavRequest::Watch(info) => {
+                self.set_route(Route::Watch, true, window, cx);
+                self.watch.update(cx, |w, cx| w.open(info, window, cx));
+            }
+            NavRequest::WatchInNewTab(info) => {
+                self.set_route(Route::Watch, true, window, cx);
+                self.watch.update(cx, |w, cx| w.open_in_new_tab(info, window, cx));
+            }
+            NavRequest::ResumeWatch => {
+                self.set_route(Route::Watch, true, window, cx);
+                self.watch.update(cx, |w, cx| w.resume(window, cx));
+            }
+            NavRequest::AddStream(login) => {
+                if self.route == Route::Watch || self.watch.read(cx).in_pip() {
+                    self.watch.update(cx, |w, cx| w.add_stream(&login, window, cx));
+                    self.set_route(Route::Watch, true, window, cx);
+                } else {
+                    self.navigate(NavRequest::Watch(WatchInfo::live(&login)), window, cx);
+                }
+            }
+            NavRequest::Back => self.go_back(&GoBack, window, cx),
+        }
+    }
+
+    fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(route) = self.back_stack.pop() {
+            if route == Route::Watch || route == self.route {
+                continue;
+            }
+            self.set_route(route, false, window, cx);
+            return;
+        }
+    }
+
+    fn sync_watching(&mut self, cx: &mut Context<Self>) {
+        let has_tabs = self.watch.read(cx).has_tabs(cx);
+        self.topbar.update(cx, |t, cx| {
+            if t.watching != has_tabs {
+                t.watching = has_tabs;
+                cx.notify();
+            }
+        });
+    }
+}
+
+fn colophon(route: &Route, dose: std::time::Duration, live: bool) -> impl IntoElement {
+    let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
+    let path = match route {
+        Route::Browse => "browse".to_string(),
+        Route::Category(c) => format!("browse / {}", c.to_lowercase()),
+        Route::Following => "following".into(),
+        Route::Tv => "tv".into(),
+        Route::History => "history".into(),
+        Route::Profile(p) => format!("channel / {p}"),
+        Route::Watch => "watching".into(),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_3()
+        .h(px(26.))
+        .px_5()
+        .bg(theme::bg())
+        .border_t_1()
+        .border_color(theme::border())
+        .child(
+            mono(10.5)
+                .flex()
+                .text_color(theme::text_muted())
+                .child("other")
+                .child(div().text_color(theme::accent_ink()).child("."))
+                .child("place"),
+        )
+        .child(mono(10.5).min_w_0().truncate().text_color(theme::text_dim()).child(format!("— {}", crate::quotes::of_the_day(&path))))
+        .child(div().flex_1())
+        .child(mono(10.5).flex_none().text_color(theme::text_dim()).child(if cfg!(target_os = "macos") { "⌘k terminal" } else { "ctrl+k terminal" }))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .child(div().size(px(5.)).rounded_full().map(|d| if live { d.bg(theme::accent()) } else { d.border_1().border_color(theme::text_dim()) }))
+                .child(mono(10.5).text_color(if live { theme::text_muted() } else { theme::text_dim() }).child({
+                    let m = dose.as_secs() / 60;
+                    if m < 1 { "just arrived".to_string() } else if m < 60 { format!("here · {m}m") } else { format!("here · {}h {:02}m", m / 60, m % 60) }
+                })),
+        )
+        .child(mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("/ {path}")))
+        .child(mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("· {}", theme::scheme_id())))
+}
+
+fn page_turn(route: &Route) -> Option<impl IntoElement> {
+    if matches!(route, Route::Watch | Route::Tv) {
+        return None;
+    }
+    use gpui::AnimationExt as _;
+    let id = gpui::ElementId::Name(format!("page-turn-{route:?}").into());
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .bg(theme::bg())
+            .with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(280)), |el, t| {
+                el.opacity((1. - t).powi(2))
+            }),
+    )
+}
+
+const PAGE_MIN: f32 = 440.0;
+const CHAT_MIN: f32 = 240.0;
+const CHAT_GRIP: f32 = 4.0;
+
+#[derive(Debug, PartialEq)]
+struct Columns {
+    rail: bool,
+    squeezed: bool,
+    chat: f32,
+}
+
+fn columns(window: f32, list_shown: bool, rail_pref: bool, chat: Option<f32>) -> Columns {
+    let chat_total = |w: f32| if chat.is_some() { w + CHAT_GRIP } else { 0. };
+    let saved = chat.unwrap_or(0.);
+    let list = |rail: bool| if list_shown { crate::sidebar::width(rail) } else { 0. };
+    let squeezed = window - list(false) - chat_total(saved) < PAGE_MIN;
+    let rail = rail_pref || squeezed;
+    let room = window - list(rail) - PAGE_MIN - CHAT_GRIP;
+    let chat = if chat.is_some() { saved.min(room.max(CHAT_MIN)) } else { 0. };
+    Columns { rail, squeezed, chat }
+}
+
+fn active_page(route: &Route) -> ActivePage {
+    match route {
+        Route::Browse | Route::Category(_) => ActivePage::Browse,
+        Route::Following => ActivePage::Following,
+        Route::Tv => ActivePage::Tv,
+        Route::History => ActivePage::History,
+        Route::Watch => ActivePage::Watch,
+        _ => ActivePage::Other,
+    }
+}
+
+impl Render for Root {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fullscreen = match self.route {
+            Route::Watch => self.watch.read(cx).fullscreen || self.watch.read(cx).theater,
+            Route::Tv => self.tv.read(cx).fullscreen || self.tv.read(cx).theater,
+            _ => false,
+        };
+        let theater = match self.route {
+            Route::Watch => self.watch.read(cx).theater && !self.watch.read(cx).fullscreen,
+            Route::Tv => self.tv.read(cx).theater && !self.tv.read(cx).fullscreen,
+            _ => false,
+        };
+        if self.route != Route::Watch && (theme::set_chat_backdrop(1.0) | theme::set_chat_chrome_hidden(false)) {
+            let dock = crate::chat::dock::ChatDock::global(cx);
+            cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
+        }
+        let content: AnyView = match &self.route {
+            Route::Browse => self.browse.clone().into(),
+            Route::Category(_) => match &self.category {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Following => self.following.clone().into(),
+            Route::Tv => self.tv.clone().into(),
+            Route::History => self.history.clone().into(),
+            Route::Profile(_) => match &self.profile {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Watch => self.watch.clone().into(),
+        };
+        let content = if self.route == Route::Watch || self.route == Route::Tv {
+            content
+        } else {
+            content.cached(StyleRefinement::default().size_full())
+        };
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus);
+        }
+        let layout = AppState::global(cx).read(cx).settings.layout.clone();
+        let saved_chat_width = AppState::global(cx).read(cx).settings.chat.width.clamp(CHAT_MIN, 900.0);
+        let watch_hides = (self.route == Route::Watch && self.watch.read(cx).hides_chat_panel(cx))
+            || (self.route == Route::Tv && self.tv.read(cx).fullscreen);
+        let chat_shown = layout.chat_visible && !watch_hides;
+        let sidebar_pref = layout.sidebar_collapsed || self.sidebar.read(cx).force_collapsed;
+        let list_shown = !fullscreen && !layout.sidebar_hidden;
+        let cols = columns(f32::from(window.viewport_size().width), list_shown, sidebar_pref, chat_shown.then_some(saved_chat_width));
+        let sidebar_width = crate::sidebar::width(cols.rail);
+        let chat_width = cols.chat;
+        let squeezed = cols.squeezed;
+        let page_width = f32::from(window.viewport_size().width) - if list_shown { sidebar_width } else { 0. } - if chat_shown { chat_width + CHAT_GRIP } else { 0. };
+        crate::pages::cards::set_page_width(page_width);
+        if self.sidebar.read(cx).squeezed != squeezed {
+            self.sidebar.update(cx, |s, cx| {
+                s.squeezed = squeezed;
+                cx.notify();
+            });
+        }
+        let chat_panel = chat_shown.then(|| {
+            let dock = crate::chat::dock::ChatDock::global(cx);
+            div()
+                .flex()
+                .h_full()
+                .flex_none()
+                .child(
+                    div()
+                        .id("chat-resize")
+                        .w(px(CHAT_GRIP))
+                        .h_full()
+                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .flex()
+                        .justify_center()
+                        .child(div().w(px(1.)).h_full().bg(theme::border()))
+                        .hover(|s| s.bg(theme::surface_2()))
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            this.resizing_chat = true;
+                            cx.notify();
+                        })),
+                )
+                .child(div().w(px(chat_width)).h_full().child(AnyView::from(dock).cached(StyleRefinement::default().size_full())))
+        });
+        let settings_modal = self.settings_open.then(|| {
+            div()
+                .id("settings-modal")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000099))
+                .occlude()
+                .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("settings-titlebar")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right(px(crate::topbar::controls_width(window)))
+                        .h(px(52.))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .map(crate::topbar::window_drag_area),
+                )
+                .children(crate::topbar::window_buttons(window).map(|buttons| {
+                    div()
+                        .id("settings-window-buttons")
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h(px(crate::topbar::height() - 1.))
+                        .flex()
+                        .items_center()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(buttons)
+                }))
+                .child(
+                    div()
+                        .id("settings-window")
+                        .relative()
+                        .w(gpui::relative(0.8))
+                        .max_w(px(1180.))
+                        .h(gpui::relative(0.88))
+                        .bg(theme::bg())
+                        .border(px(theme::border_w()))
+                        .border_color(theme::border())
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(AnyView::from(self.settings.clone()).cached(StyleRefinement::default().size_full()))
+                        .child(
+                            div().absolute().top_3().right_3().child(
+                                crate::widgets::icon_button("close-settings", "x", cx.listener(|this, _, _, cx| {
+                                    this.settings_open = false;
+                                    cx.notify();
+                                }))
+                                .tooltip(|_, cx| crate::widgets::Tooltip::view("Close (Esc)", cx)),
+                            ),
+                        ),
+                )
+        });
+
+        div()
+            .id("root")
+            .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
+            .child(crate::hover::commit_layer())
+            .key_context("Root")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.settings_open = true;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CloseSettings, _, cx| {
+                if this.settings_open {
+                    this.settings_open = false;
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &crate::player_view::ExitFullscreen, _, cx| {
+                if this.settings_open {
+                    this.settings_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &crate::widgets::input::Escape, _, cx| {
+                if this.settings_open {
+                    this.settings_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                if this.resizing_chat {
+                    if !e.dragging() {
+                        this.resizing_chat = false;
+                        return;
+                    }
+                    let width = f32::from(window.viewport_size().width - e.position.x).clamp(CHAT_MIN, 900.0);
+                    AppState::global(cx).update(cx, |s, cx| s.update_settings(cx, |st| st.chat.width = width));
+                }
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.resizing_chat {
+                    this.resizing_chat = false;
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|_, _: &NextChatTab, _, cx| {
+                crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.cycle(true, cx));
+            }))
+            .on_action(cx.listener(|_, _: &PrevChatTab, _, cx| {
+                crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.cycle(false, cx));
+            }))
+            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
+                this.palette.update(cx, |p, cx| p.toggle(window, cx));
+            }))
+            .on_action(cx.listener(|_, _: &SearchChat, window, cx| {
+                crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.search(window, cx));
+            }))
+            .when(self.route == Route::Watch, |d| crate::pages::watch::tabs::tab_actions(d, self.watch.clone()))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::bg())
+            .text_color(theme::text())
+            .font_family(theme::ui_font())
+            .when(self.route != Route::Watch && self.route != Route::Tv, |d| d.child(div().absolute().inset_0().bg(theme::bg()).child(crate::widgets::backdrop())))
+            .when(!fullscreen, |d| {
+                d.child(AnyView::from(self.topbar.clone()).cached(StyleRefinement::default().w_full().h(px(crate::topbar::height()))))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!fullscreen && !layout.sidebar_hidden, |d| {
+                        d.child(
+                            AnyView::from(self.sidebar.clone())
+                                .cached(StyleRefinement::default().h_full().w(px(sidebar_width)).flex_none()),
+                        )
+                    })
+                    .child(div().relative().flex_1().min_w_0().h_full().child(content).children(page_turn(&self.route)))
+                    .children(chat_panel),
+            )
+            .when(!fullscreen, |d| {
+                let dose = self.dose + self.watching_since.map_or(std::time::Duration::ZERO, |t| t.elapsed());
+                d.child(colophon(&self.route, dose, self.watching_since.is_some()))
+            })
+            .when(theater && !window.is_fullscreen(), |d| {
+                d.child(
+                    div()
+                        .id("theater-titlebar")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(26.))
+                        .occlude()
+                        .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
+                        .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, window, cx| match this.route {
+                            Route::Watch => this.watch.update(cx, |w, cx| w.poke_window_buttons(window, cx)),
+                            Route::Tv => this.tv.update(cx, |t, cx| t.poke_window_buttons(window, cx)),
+                            _ => {}
+                        }))
+                        .map(crate::topbar::window_drag_area),
+                )
+            })
+            .children(settings_modal)
+            .child(crate::notify::Notifier::global(cx))
+            .child(self.palette.clone())
+            .when(self.splash, |d| d.child(div().absolute().inset_0().occlude().child(crate::widgets::ink::splash())))
+            .child(crate::images::painted())
+            .children(crate::topbar::resize_handles(window))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_windows_keep_the_list_and_the_saved_chat() {
+        assert_eq!(columns(1416., true, false, Some(340.)), Columns { rail: false, squeezed: false, chat: 340. });
+        assert_eq!(columns(1100., true, false, Some(340.)), Columns { rail: false, squeezed: false, chat: 340. });
+        assert_eq!(columns(1100., true, true, Some(340.)), Columns { rail: true, squeezed: false, chat: 340. });
+    }
+
+    #[test]
+    fn narrow_windows_fold_the_list_then_narrow_the_chat() {
+        let c = columns(800., true, false, Some(340.));
+        assert!(c.rail);
+        assert_eq!(c.chat, 800. - 48. - PAGE_MIN - CHAT_GRIP);
+        let c = columns(700., true, false, Some(340.));
+        assert!(c.rail);
+        assert_eq!(c.chat, CHAT_MIN.max(700. - 48. - PAGE_MIN - CHAT_GRIP));
+        assert_eq!(columns(500., true, false, Some(340.)).chat, CHAT_MIN);
+    }
+
+    #[test]
+    fn no_chat_panel_no_chat_width() {
+        assert_eq!(columns(800., true, false, None), Columns { rail: false, squeezed: false, chat: 0. });
+        assert_eq!(columns(600., true, false, None), Columns { rail: true, squeezed: true, chat: 0. });
+    }
+}

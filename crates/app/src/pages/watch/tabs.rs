@@ -1,0 +1,902 @@
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, AppContext, AsyncApp, Context, Entity, Focusable, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    MouseDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, WeakEntity, Window, actions, div,
+    prelude::*, px,
+};
+
+use super::{AddTo, MAX_STREAMS, Parked, Slot, Tab, WatchEvent, WatchPage};
+use crate::chat::dock::ChatDock;
+use crate::player_view::WatchInfo;
+use crate::settings::{SavedStream, SavedWatchTab, WatchTabs};
+use crate::userdata::HistoryKind;
+use crate::widgets::{self, ImageTooltip, Tooltip};
+use crate::{runtime, theme};
+
+actions!(
+    watch,
+    [
+        NextStreamTab,
+        PrevStreamTab,
+        CloseStreamTab,
+        ReopenStreamTab,
+        StreamTab1,
+        StreamTab2,
+        StreamTab3,
+        StreamTab4,
+        StreamTab5,
+        StreamTab6,
+        StreamTab7,
+        StreamTab8,
+        LastStreamTab
+    ]
+);
+
+const CLOSED_KEPT: usize = 10;
+const HIDDEN_REFRESH: Duration = Duration::from_secs(180);
+
+pub fn bind_keys(cx: &mut App) {
+    let ctx = Some("Root");
+    cx.bind_keys([
+        KeyBinding::new("secondary-shift-]", NextStreamTab, ctx),
+        KeyBinding::new("secondary-}", NextStreamTab, ctx),
+        KeyBinding::new("ctrl-pagedown", NextStreamTab, ctx),
+        KeyBinding::new("secondary-shift-[", PrevStreamTab, ctx),
+        KeyBinding::new("secondary-{", PrevStreamTab, ctx),
+        KeyBinding::new("ctrl-pageup", PrevStreamTab, ctx),
+        KeyBinding::new("secondary-w", CloseStreamTab, ctx),
+        KeyBinding::new("secondary-shift-t", ReopenStreamTab, ctx),
+        KeyBinding::new("secondary-1", StreamTab1, ctx),
+        KeyBinding::new("secondary-2", StreamTab2, ctx),
+        KeyBinding::new("secondary-3", StreamTab3, ctx),
+        KeyBinding::new("secondary-4", StreamTab4, ctx),
+        KeyBinding::new("secondary-5", StreamTab5, ctx),
+        KeyBinding::new("secondary-6", StreamTab6, ctx),
+        KeyBinding::new("secondary-7", StreamTab7, ctx),
+        KeyBinding::new("secondary-8", StreamTab8, ctx),
+        KeyBinding::new("secondary-9", LastStreamTab, ctx),
+    ]);
+}
+
+pub fn tab_actions<E: InteractiveElement>(el: E, watch: Entity<WatchPage>) -> E {
+    fn on<A: gpui::Action>(watch: &Entity<WatchPage>, f: fn(&mut WatchPage, &mut Window, &mut Context<WatchPage>)) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        let watch = watch.clone();
+        move |_, window, cx| watch.update(cx, |w, cx| f(w, window, cx))
+    }
+    el.on_action(on::<NextStreamTab>(&watch, |w, window, cx| w.cycle_tab(true, window, cx)))
+        .on_action(on::<PrevStreamTab>(&watch, |w, window, cx| w.cycle_tab(false, window, cx)))
+        .on_action(on::<CloseStreamTab>(&watch, |w, window, cx| w.close_tab(w.tab, window, cx)))
+        .on_action(on::<ReopenStreamTab>(&watch, |w, window, cx| w.reopen_closed_tab(window, cx)))
+        .on_action(on::<StreamTab1>(&watch, |w, window, cx| w.switch_tab(0, window, cx)))
+        .on_action(on::<StreamTab2>(&watch, |w, window, cx| w.switch_tab(1, window, cx)))
+        .on_action(on::<StreamTab3>(&watch, |w, window, cx| w.switch_tab(2, window, cx)))
+        .on_action(on::<StreamTab4>(&watch, |w, window, cx| w.switch_tab(3, window, cx)))
+        .on_action(on::<StreamTab5>(&watch, |w, window, cx| w.switch_tab(4, window, cx)))
+        .on_action(on::<StreamTab6>(&watch, |w, window, cx| w.switch_tab(5, window, cx)))
+        .on_action(on::<StreamTab7>(&watch, |w, window, cx| w.switch_tab(6, window, cx)))
+        .on_action(on::<StreamTab8>(&watch, |w, window, cx| w.switch_tab(7, window, cx)))
+        .on_action(on::<LastStreamTab>(&watch, |w, window, cx| w.switch_tab(w.tab_count() - 1, window, cx)))
+}
+
+fn keys(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { other }
+}
+
+#[derive(Clone)]
+struct DraggedTab {
+    pos: usize,
+    label: String,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .bg(theme::surface_2())
+            .border_1()
+            .border_color(theme::accent())
+            .font_family(theme::mono_font())
+            .text_size(px(11.))
+            .text_color(theme::text())
+            .child(self.label.clone())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Drop {
+    Before,
+    Merge,
+    After,
+}
+
+type TabAction = Rc<dyn Fn(&mut WatchPage, &mut Window, &mut Context<WatchPage>)>;
+
+struct TabLook {
+    names: Vec<String>,
+    live: Option<bool>,
+    tip: (String, String, String),
+}
+
+impl Parked {
+    pub(super) fn live(login: &str) -> Self {
+        Self { info: WatchInfo::live(login), stream: None, channel: None, links: Vec::new() }
+    }
+
+    fn from_saved(s: &SavedStream) -> Self {
+        let info = WatchInfo {
+            kind: s.kind,
+            id: s.id.clone(),
+            channel_login: s.channel_login.clone(),
+            channel_name: s.channel_name.clone(),
+            channel_id: None,
+            title: s.title.clone(),
+            game: String::new(),
+            thumbnail: String::new(),
+            start: s.start,
+        };
+        Self { info, stream: None, channel: None, links: Vec::new() }
+    }
+
+    fn saved(&self) -> SavedStream {
+        let i = &self.info;
+        SavedStream { kind: i.kind, id: i.id.clone(), channel_login: i.channel_login.clone(), channel_name: i.channel_name.clone(), title: i.title.clone(), start: i.start }
+    }
+
+    fn same(&self, other: &Parked) -> bool {
+        self.info.kind == other.info.kind && self.info.id.eq_ignore_ascii_case(&other.info.id)
+    }
+}
+
+impl WatchPage {
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len() + 1
+    }
+
+    pub fn has_tabs(&self, cx: &App) -> bool {
+        self.parked.is_some() || !self.tabs.is_empty() || self.pip.is_some() || self.slots[0].player.read(cx).info().is_some()
+    }
+
+    fn hidden_index(&self, pos: usize) -> usize {
+        if pos < self.tab { pos } else { pos - 1 }
+    }
+
+    fn insert_tab(&mut self, pos: usize, tab: Tab) {
+        if pos <= self.tab {
+            self.tabs.insert(pos, tab);
+            self.tab += 1;
+        } else {
+            self.tabs.insert((pos - 1).min(self.tabs.len()), tab);
+        }
+    }
+
+    fn remove_hidden(&mut self, pos: usize) -> Tab {
+        let tab = self.tabs.remove(self.hidden_index(pos));
+        if pos < self.tab {
+            self.tab -= 1;
+        }
+        tab
+    }
+
+    fn streams_in(&self, pos: usize, cx: &App) -> usize {
+        if pos == self.tab {
+            self.slots.iter().filter(|s| s.player.read(cx).info().is_some()).count()
+        } else {
+            self.tabs[self.hidden_index(pos)].streams.len()
+        }
+    }
+
+    fn snapshot(slot: &Slot, cx: &App) -> Option<Parked> {
+        let mut info = slot.player.read(cx).info().cloned()?;
+        if info.kind != HistoryKind::Stream {
+            let at = slot.player.read(cx).player().status().position;
+            if at > 0.0 {
+                info.start = at;
+            }
+        }
+        Some(Parked { info, stream: slot.stream.clone(), channel: slot.channel.clone(), links: slot.links.clone() })
+    }
+
+    fn snapshot_shown(&self, cx: &App) -> Option<Tab> {
+        let mut streams = Vec::new();
+        let mut active = 0;
+        for (i, slot) in self.slots.iter().enumerate() {
+            let Some(p) = Self::snapshot(slot, cx) else { continue };
+            if i == self.active {
+                active = streams.len();
+            }
+            streams.push(p);
+        }
+        (!streams.is_empty()).then_some(Tab { streams, active, spotlight: self.spotlight, main: self.main })
+    }
+
+    pub(super) fn park_shown(&mut self, cx: &mut Context<Self>) -> Option<Tab> {
+        if let Some((handle, _)) = self.pip.take() {
+            handle.update(cx, |_, window, _| window.remove_window()).ok();
+        }
+        let tab = self.snapshot_shown(cx);
+        for slot in &mut self.slots {
+            slot.metadata = None;
+            slot.stream = None;
+            slot.channel = None;
+            slot.links.clear();
+            slot.player.update(cx, |p, cx| p.stop(cx));
+        }
+        self.slots.truncate(1);
+        self.active = 0;
+        self.spotlight = false;
+        self.main = false;
+        tab
+    }
+
+    fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let n = tab.streams.len();
+        while self.slots.len() < n {
+            let slot = self.new_slot(window, cx);
+            self.slots.push(slot);
+        }
+        self.active = tab.active.min(n.saturating_sub(1));
+        self.spotlight = tab.spotlight;
+        self.main = tab.main;
+        self.sync_players(cx);
+        for (i, parked) in tab.streams.into_iter().enumerate() {
+            let login = parked.info.channel_login.to_lowercase();
+            let live = parked.info.kind == HistoryKind::Stream;
+            let slot = &mut self.slots[i];
+            slot.stream = parked.stream;
+            slot.channel = parked.channel;
+            slot.links = parked.links;
+            let player = slot.player.clone();
+            player.update(cx, |p, cx| p.open(parked.info, cx));
+            if n > 1 {
+                player.read(cx).player().set_muted(i != self.active);
+            }
+            self.load_metadata(player, login, live, cx);
+        }
+        if self.app_state.read(cx).settings.chat.follow_watch_tab {
+            ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
+            self.update_chat(window, cx);
+        }
+        let fh = self.slots[self.active].player.read(cx).focus_handle(cx);
+        window.focus(&fh);
+    }
+
+    pub fn switch_tab(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if pos == self.tab || pos >= self.tab_count() {
+            return;
+        }
+        self.adding = None;
+        let shown = self.park_shown(cx);
+        let target = self.tabs.remove(self.hidden_index(pos));
+        match shown {
+            Some(shown) => {
+                self.tabs.insert(if pos < self.tab { self.tab - 1 } else { self.tab }, shown);
+                self.tab = pos;
+            }
+            None => self.tab = if pos > self.tab { pos - 1 } else { pos },
+        }
+        self.show_tab(target, window, cx);
+        self.tabs_changed(cx);
+    }
+
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.tab_count();
+        if n > 1 {
+            self.switch_tab(if forward { (self.tab + 1) % n } else { (self.tab + n - 1) % n }, window, cx);
+        }
+    }
+
+    fn remember_closed(&mut self, tab: Tab) {
+        self.closed.push(tab);
+        if self.closed.len() > CLOSED_KEPT {
+            self.closed.remove(0);
+        }
+    }
+
+    pub fn close_tab(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if pos >= self.tab_count() {
+            return;
+        }
+        if pos != self.tab {
+            let tab = self.remove_hidden(pos);
+            self.remember_closed(tab);
+        } else if self.tabs.is_empty() {
+            self.close_all(cx);
+            return;
+        } else {
+            self.adding = None;
+            if let Some(tab) = self.park_shown(cx) {
+                self.remember_closed(tab);
+            }
+            if self.tab == self.tabs.len() {
+                self.tab -= 1;
+            }
+            let next = self.tabs.remove(self.tab);
+            self.show_tab(next, window, cx);
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn close_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.park_shown(cx).or_else(|| self.parked.take()) {
+            self.remember_closed(tab);
+        }
+        self.parked = None;
+        self.tabs.clear();
+        self.tab = 0;
+        ChatDock::global(cx).update(cx, |d, cx| d.player_stopped(cx));
+        self.tabs_changed(cx);
+        cx.emit(WatchEvent::Closed);
+    }
+
+    fn close_other_tabs(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_tab(pos, window, cx);
+        for tab in std::mem::take(&mut self.tabs) {
+            self.remember_closed(tab);
+        }
+        self.tab = 0;
+        self.tabs_changed(cx);
+    }
+
+    fn close_tabs_right(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab > pos {
+            self.switch_tab(pos, window, cx);
+        }
+        let right: Vec<Tab> = self.tabs.drain(pos.min(self.tabs.len())..).collect();
+        for tab in right {
+            self.remember_closed(tab);
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut tab) = self.closed.pop() else { return };
+        tab.main &= !self.has_main();
+        self.insert_tab(self.tab + 1, tab);
+        self.switch_tab(self.tab + 1, window, cx);
+    }
+
+    fn duplicate_tab(&mut self, pos: usize, cx: &mut Context<Self>) {
+        let copy = if pos == self.tab { self.snapshot_shown(cx) } else { Some(self.tabs[self.hidden_index(pos)].clone()) };
+        if let Some(mut copy) = copy {
+            copy.main = false;
+            self.insert_tab(pos + 1, copy);
+            self.tabs_changed(cx);
+        }
+    }
+
+    fn has_main(&self) -> bool {
+        self.main || self.parked.as_ref().is_some_and(|t| t.main) || self.tabs.iter().any(|t| t.main)
+    }
+
+    fn is_main(&self, pos: usize) -> bool {
+        if pos == self.tab { self.main } else { self.tabs.get(self.hidden_index(pos)).is_some_and(|t| t.main) }
+    }
+
+    fn set_main_tab(&mut self, pos: usize, cx: &mut Context<Self>) {
+        if pos >= self.tab_count() {
+            return;
+        }
+        self.main = pos == self.tab;
+        for t in self.tabs.iter_mut().chain(self.parked.as_mut()) {
+            t.main = false;
+        }
+        if pos != self.tab {
+            let h = self.hidden_index(pos);
+            self.tabs[h].main = true;
+        }
+        self.tabs_changed(cx);
+    }
+
+    pub(super) fn show_main_tab(&mut self, cx: &mut Context<Self>) {
+        let playing = self.slots[0].player.read(cx).info().is_some();
+        let shown_main = if playing { Some(self.main) } else { self.parked.as_ref().map(|t| t.main) };
+        match shown_main {
+            Some(true) => return,
+            Some(false) => {
+                let own = if playing { self.park_shown(cx) } else { self.parked.take() };
+                if let Some(own) = own {
+                    self.tabs.insert(self.tab.min(self.tabs.len()), own);
+                }
+                self.tab = 0;
+            }
+            None => {}
+        }
+        if let Some(m) = self.tabs.iter().position(|t| t.main) {
+            self.tabs.remove(m);
+            self.tab = m;
+        }
+    }
+
+    fn split_tab(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if pos == self.tab {
+            if self.slots.len() < 2 {
+                return;
+            }
+            let keep = self.active;
+            let others: Vec<Parked> = self.slots.iter().enumerate().filter(|(i, _)| *i != keep).filter_map(|(_, s)| Self::snapshot(s, cx)).collect();
+            let kept = self.slots.remove(keep);
+            for slot in self.slots.drain(..) {
+                slot.player.update(cx, |p, cx| p.stop(cx));
+            }
+            self.slots.push(kept);
+            self.active = 0;
+            self.sync_players(cx);
+            self.update_chat(window, cx);
+            for (k, p) in others.into_iter().enumerate() {
+                self.insert_tab(self.tab + 1 + k, Tab::one(p));
+            }
+        } else {
+            let tab = self.remove_hidden(pos);
+            for (k, p) in tab.streams.into_iter().enumerate() {
+                self.insert_tab(pos + k, Tab::one(p));
+            }
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn move_stream_to_tab(&mut self, pos: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if pos == self.tab {
+            if self.slots.len() < 2 || ix >= self.slots.len() {
+                return;
+            }
+            let Some(p) = Self::snapshot(&self.slots[ix], cx) else { return };
+            self.remove_stream(ix, window, cx);
+            self.insert_tab(self.tab + 1, Tab::one(p));
+        } else {
+            let h = self.hidden_index(pos);
+            let tab = &mut self.tabs[h];
+            if tab.streams.len() < 2 || ix >= tab.streams.len() {
+                return;
+            }
+            let p = tab.streams.remove(ix);
+            if tab.active > ix || tab.active >= tab.streams.len() {
+                tab.active = tab.active.saturating_sub(1);
+            }
+            self.insert_tab(pos + 1, Tab::one(p));
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn merge_tabs(&mut self, from: usize, into: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.tab_count();
+        if from == into || from >= n || into >= n || self.streams_in(from, cx) + self.streams_in(into, cx) > MAX_STREAMS {
+            return;
+        }
+        if from == self.tab {
+            self.switch_tab(into, window, cx);
+        }
+        let into_shown = into == self.tab;
+        let moved = self.remove_hidden(from);
+        if into_shown {
+            for p in moved.streams {
+                self.add_parked(p, window, cx);
+            }
+        } else {
+            let h = self.hidden_index(if from < into { into - 1 } else { into });
+            for p in moved.streams {
+                if !self.tabs[h].streams.iter().any(|q| q.same(&p)) {
+                    self.tabs[h].streams.push(p);
+                }
+            }
+        }
+        self.tabs_changed(cx);
+    }
+
+    fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let mut all: Vec<Option<Tab>> = std::mem::take(&mut self.tabs).into_iter().map(Some).collect();
+        all.insert(self.tab, None);
+        let tab = all.remove(from);
+        all.insert(to.min(all.len()), tab);
+        self.tab = all.iter().position(Option::is_none).unwrap_or(0);
+        self.tabs = all.into_iter().flatten().collect();
+        self.tabs_changed(cx);
+    }
+
+    fn drop_tab(&mut self, from: usize, onto: usize, at: Drop, window: &mut Window, cx: &mut Context<Self>) {
+        if from == onto {
+            return;
+        }
+        match at {
+            Drop::Before => self.move_tab(from, if from < onto { onto - 1 } else { onto }, cx),
+            Drop::After => self.move_tab(from, if from < onto { onto } else { onto + 1 }, cx),
+            Drop::Merge => self.merge_tabs(from, onto, window, cx),
+        }
+    }
+
+    pub(super) fn add_parked(&mut self, p: Parked, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slots.len() >= MAX_STREAMS || self.slots.iter().any(|s| Self::snapshot(s, cx).is_some_and(|q| q.same(&p))) {
+            return;
+        }
+        let empty = self.slots.len() == 1 && self.slots[0].player.read(cx).info().is_none();
+        if !empty {
+            let slot = self.new_slot(window, cx);
+            self.slots.push(slot);
+        }
+        let slot = self.slots.last_mut().unwrap();
+        slot.stream = p.stream;
+        slot.channel = p.channel;
+        slot.links = p.links;
+        let player = slot.player.clone();
+        let (login, live) = (p.info.channel_login.to_lowercase(), p.info.kind == HistoryKind::Stream);
+        player.update(cx, |pv, cx| {
+            if !empty {
+                pv.persist_settings = false;
+            }
+            pv.open(p.info, cx);
+        });
+        if !empty {
+            player.read(cx).player().set_muted(true);
+        }
+        self.load_metadata(player, login, live, cx);
+        self.sync_players(cx);
+        self.update_chat(window, cx);
+    }
+
+    pub fn open_in_new_tab(&mut self, info: WatchInfo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(shown) = self.park_shown(cx).or_else(|| self.parked.take()) {
+            self.tabs.insert(self.tab, shown);
+            self.tab += 1;
+        }
+        self.open_here(info, false, window, cx);
+    }
+
+    pub fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pip.is_some() {
+            self.exit_pip(cx);
+            return;
+        }
+        if self.slots[0].player.read(cx).info().is_some() {
+            return;
+        }
+        let tab = match self.parked.take() {
+            Some(tab) => tab,
+            None if !self.tabs.is_empty() => {
+                self.tab = self.tab.min(self.tabs.len() - 1);
+                self.tabs.remove(self.tab)
+            }
+            None => return,
+        };
+        ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
+        self.show_tab(tab, window, cx);
+        self.update_chat(window, cx);
+        self.tabs_changed(cx);
+    }
+
+    pub(super) fn tabs_changed(&mut self, cx: &mut Context<Self>) {
+        self.save_tabs(cx);
+        cx.emit(WatchEvent::TabsChanged);
+        cx.notify();
+    }
+
+    pub(super) fn save_tabs(&mut self, cx: &mut Context<Self>) {
+        let shown = self.snapshot_shown(cx).or_else(|| self.parked.clone());
+        let mut tabs = Vec::new();
+        let mut shown_at = 0;
+        for pos in 0..self.tab_count() {
+            let tab = if pos == self.tab {
+                let Some(tab) = shown.as_ref() else { continue };
+                shown_at = tabs.len();
+                tab
+            } else {
+                &self.tabs[self.hidden_index(pos)]
+            };
+            tabs.push(SavedWatchTab { streams: tab.streams.iter().map(Parked::saved).collect(), active: tab.active, spotlight: tab.spotlight, main: tab.main });
+        }
+        let saved = WatchTabs { tabs, shown: shown_at };
+        if self.app_state.read(cx).settings.watch_tabs != saved {
+            self.app_state.update(cx, |s, cx| s.update_settings(cx, |st| st.watch_tabs = saved));
+        }
+    }
+
+    pub(super) fn restore_tabs(&mut self, cx: &App) {
+        let saved = self.app_state.read(cx).settings.watch_tabs.clone();
+        let mut tabs: Vec<Tab> = saved
+            .tabs
+            .iter()
+            .filter(|t| !t.streams.is_empty())
+            .map(|t| Tab { streams: t.streams.iter().map(Parked::from_saved).collect(), active: t.active.min(t.streams.len() - 1), spotlight: t.spotlight, main: t.main })
+            .collect();
+        if tabs.is_empty() {
+            return;
+        }
+        let shown = saved.shown.min(tabs.len() - 1);
+        self.parked = Some(tabs.remove(shown));
+        self.tab = shown;
+        self.tabs = tabs;
+    }
+
+    pub(super) fn refresh_hidden_tabs(cx: &mut Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this: WeakEntity<WatchPage>, cx: &mut AsyncApp| loop {
+            let Ok(logins) = this.update(cx, |this, _| this.hidden_live_logins()) else { return };
+            for login in logins {
+                let l = login.clone();
+                let Ok((_, stream)) = runtime::spawn(async move { twitch::gql::stream_info(&runtime::http(), &l).await }).await else { continue };
+                if this
+                    .update(cx, |this, cx| {
+                        for p in this.tabs.iter_mut().chain(this.parked.as_mut()).flat_map(|t| t.streams.iter_mut()) {
+                            if p.info.kind == HistoryKind::Stream && p.info.channel_login.eq_ignore_ascii_case(&login) {
+                                if let Some(s) = &stream {
+                                    p.info.title = s.title.clone();
+                                    p.info.game = s.game.clone();
+                                }
+                                p.stream = stream.clone();
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            cx.background_executor().timer(HIDDEN_REFRESH).await;
+        })
+    }
+
+    fn hidden_live_logins(&self) -> Vec<String> {
+        let mut logins: Vec<String> = self
+            .tabs
+            .iter()
+            .chain(self.parked.as_ref())
+            .flat_map(|t| t.streams.iter())
+            .filter(|p| p.info.kind == HistoryKind::Stream)
+            .map(|p| p.info.channel_login.to_lowercase())
+            .collect();
+        logins.sort();
+        logins.dedup();
+        logins
+    }
+
+    fn tab_label(names: &[String]) -> String {
+        let first = widgets::shorten_name(names.first().map(String::as_str).unwrap_or(""));
+        match names.len() {
+            0 | 1 => first.into_owned(),
+            n => format!("{first} +{}", n - 1),
+        }
+    }
+
+    fn tab_look(&self, pos: usize, cx: &App) -> TabLook {
+        let mut streams: Vec<(WatchInfo, Option<twitch::gql::StreamCard>)> = if pos == self.tab {
+            let mut v: Vec<_> = self.slots.iter().filter_map(|s| s.player.read(cx).info().map(|i| (i.clone(), s.stream.clone()))).collect();
+            if self.active < v.len() {
+                let a = v.remove(self.active);
+                v.insert(0, a);
+            }
+            v
+        } else {
+            let t = &self.tabs[self.hidden_index(pos)];
+            let mut v: Vec<_> = t.streams.iter().map(|p| (p.info.clone(), p.stream.clone())).collect();
+            if t.active < v.len() {
+                let a = v.remove(t.active);
+                v.insert(0, a);
+            }
+            v
+        };
+        let names: Vec<String> = streams.iter().map(|(i, _)| if i.channel_name.is_empty() { i.channel_login.clone() } else { i.channel_name.clone() }).collect();
+        let lives: Vec<bool> = streams.iter().filter(|(i, _)| i.kind == HistoryKind::Stream).map(|(_, s)| s.is_some()).collect();
+        let live = (!lives.is_empty()).then(|| lives.iter().any(|l| *l));
+        let others = (names.len() > 1).then(|| format!(" · with {}", names[1..].join(", "))).unwrap_or_default();
+        let tip = match streams.first_mut() {
+            Some((_, Some(s))) => (s.thumbnail.clone(), s.title.clone(), format!("{} · {} · {} watching{others}", names[0], s.game, widgets::format_count(s.viewers))),
+            Some((i, None)) if i.kind == HistoryKind::Stream => (String::new(), names[0].clone(), format!("offline{others}")),
+            Some((i, None)) => (
+                i.thumbnail.clone(),
+                i.title.clone(),
+                format!("{} · {}{others}", names[0], if i.kind == HistoryKind::Vod { "past broadcast" } else { "clip" }),
+            ),
+            None => (String::new(), "Empty tab".into(), String::new()),
+        };
+        TabLook { names, live, tip }
+    }
+
+    pub(super) fn render_tab_strip(&self, popover: Option<AnyElement>, floating: bool, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.tab_count();
+        let dragging = cx.has_active_drag();
+        let tabs: Vec<AnyElement> = (0..count)
+            .map(|pos| {
+                let look = self.tab_look(pos, cx);
+                let shown = pos == self.tab;
+                let label = Self::tab_label(&look.names).to_lowercase();
+                let (thumb, title, mut sub) = look.tip;
+                let main = count > 1 && self.is_main(pos);
+                if main {
+                    sub = if sub.is_empty() { "streams you click play here".into() } else { format!("{sub} · streams you click play here") };
+                }
+                let zone = |at: Drop, cx: &mut Context<Self>| {
+                    let (left, width) = match at {
+                        Drop::Before => (0., 0.3),
+                        Drop::Merge => (0.3, 0.4),
+                        Drop::After => (0.7, 0.3),
+                    };
+                    div()
+                        .id(("tab-drop", pos * 3 + at as usize))
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(gpui::relative(left))
+                        .w(gpui::relative(width))
+                        .drag_over::<DraggedTab>(move |s, _, _, _| match at {
+                            Drop::Before => s.border_l_2().border_color(theme::accent()),
+                            Drop::After => s.border_r_2().border_color(theme::accent()),
+                            Drop::Merge => s.bg(theme::accent_soft()),
+                        })
+                        .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| this.drop_tab(d.pos, pos, at, window, cx)))
+                };
+                div()
+                    .id(("watch-tab", pos))
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .h(px(26.))
+                    .px_2()
+                    .border_b(px(2.))
+                    .border_color(if shown { theme::accent() } else { gpui::transparent_black() })
+                    .text_color(if shown { theme::text() } else { theme::text_muted() })
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(theme::text()))
+                    .when_some(look.live, |d, on| {
+                        d.child(div().flex_none().size(px(6.)).rounded_full().bg(if on { theme::live() } else { theme::text_dim().opacity(0.5) }))
+                    })
+                    .when(main, |d| d.child(widgets::icon("play").size_3()))
+                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3()))
+                    .child(div().max_w(px(160.)).font_family(theme::mono_font()).text_size(px(11.)).child(widgets::fit_quiet(label.clone())))
+                    .child(
+                        div()
+                            .id(("close-watch-tab", pos))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded(theme::radius_sm())
+                            .text_color(theme::text_dim())
+                            .hover(|s| s.text_color(theme::text()).bg(theme::hover()))
+                            .child(widgets::icon("x").size_3())
+                            .tooltip(|_, cx| Tooltip::view(format!("Close tab ({}, or middle-click)", keys("⌘W", "Ctrl+W")), cx))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(pos, window, cx);
+                            })),
+                    )
+                    .tooltip(move |_, cx| {
+                        if thumb.is_empty() {
+                            Tooltip::with_subtitle(title.clone(), sub.clone(), cx)
+                        } else {
+                            ImageTooltip::view(thumb.clone(), title.clone(), sub.clone(), px(140.), cx)
+                        }
+                    })
+                    .when(dragging, |d| d.child(zone(Drop::Before, cx)).child(zone(Drop::Merge, cx)).child(zone(Drop::After, cx)))
+                    .on_drag(DraggedTab { pos, label }, |d, _, _, cx| cx.new(|_| d.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.switch_tab(pos, window, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close_tab(pos, window, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        this.tab_menu = Some((pos, e.position));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("watch-tab-bar")
+            .flex()
+            .when(!floating, |d| d.flex_none())
+            .when(floating, |d| d.max_w_full().rounded(theme::radius_sm()).shadow_md())
+            .items_center()
+            .gap_1()
+            .p_1()
+            .bg(theme::surface())
+            .when(floating, |d| d.border(px(theme::border_w())).border_color(theme::border()))
+            .when(!floating, |d| d.border_b_1().border_color(theme::border()))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.strip_hovered = *hovered;
+                cx.notify();
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(floating, |d| d.occlude())
+            .child(
+                div()
+                    .id("watch-tabs-scroll")
+                    .flex()
+                    .map(|d| if floating { d.flex_initial() } else { d.flex_1() })
+                    .min_w_0()
+                    .gap_1()
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        widgets::icon_button("new-watch-tab", "plus", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::NewTab, window, cx)))
+                            .tooltip(|_, cx| Tooltip::view("New tab (or middle-click a stream anywhere)", cx)),
+                    )
+                    .children(popover),
+            )
+            .children(self.render_tab_menu(floating, cx))
+            .into_any_element()
+    }
+
+    fn render_tab_menu(&self, in_floating_strip: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (pos, at) = self.tab_menu?;
+        if pos >= self.tab_count() {
+            return None;
+        }
+        let count = self.tab_count();
+        let names = self.tab_look(pos, cx).names;
+        let mut items: Vec<(&'static str, String, Option<&'static str>, TabAction)> = Vec::new();
+        items.push(("x", "Close tab".into(), (pos == self.tab).then(|| keys("⌘W", "Ctrl+W")), Rc::new(move |w, window, cx| w.close_tab(pos, window, cx))));
+        if count > 1 {
+            items.push(("x", "Close other tabs".into(), None, Rc::new(move |w, window, cx| w.close_other_tabs(pos, window, cx))));
+        }
+        if pos + 1 < count {
+            items.push(("x", "Close tabs to the right".into(), None, Rc::new(move |w, window, cx| w.close_tabs_right(pos, window, cx))));
+        }
+        items.push(("plus", "Duplicate tab".into(), None, Rc::new(move |w, _, cx| w.duplicate_tab(pos, cx))));
+        if count > 1 && !self.is_main(pos) {
+            items.push(("play", "Play clicked streams here".into(), None, Rc::new(move |w, _, cx| w.set_main_tab(pos, cx))));
+        }
+        if names.len() > 1 {
+            items.push(("grid", "Split into tabs".into(), None, Rc::new(move |w, window, cx| w.split_tab(pos, window, cx))));
+            let order: Vec<String> = if pos == self.tab {
+                self.slots.iter().filter_map(|s| s.player.read(cx).info().map(|i| i.channel_name.clone())).collect()
+            } else {
+                self.tabs[self.hidden_index(pos)].streams.iter().map(|p| p.info.channel_name.clone()).collect()
+            };
+            for (ix, name) in order.into_iter().enumerate() {
+                items.push(("external", format!("Move {} to a new tab", widgets::shorten_name(&name)), None, Rc::new(move |w, window, cx| w.move_stream_to_tab(pos, ix, window, cx))));
+            }
+        }
+        if !self.closed.is_empty() {
+            items.push(("refresh", "Reopen closed tab".into(), Some(keys("⌘⇧T", "Ctrl+Shift+T")), Rc::new(|w, window, cx| w.reopen_closed_tab(window, cx))));
+        }
+        Some(
+            super::popover_layer(
+                gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("watch-tab-menu")
+                        .occlude()
+                        .min_w(px(220.))
+                        .py_1()
+                        .rounded(theme::radius_sm())
+                        .bg(theme::surface_2())
+                        .border(px(theme::border_w()))
+                        .border_color(theme::border())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tab_menu = None;
+                            cx.notify();
+                        }))
+                        .children(items.into_iter().enumerate().map(|(i, (icon_name, label, hint, action))| {
+                            let id = gpui::ElementId::from(("watch-tab-menu-item", i));
+                            let hovered = crate::hover::is(&id);
+                            crate::hover::track(div().id(id.clone()), id)
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_1p5()
+                                .text_sm()
+                                .text_color(theme::text())
+                                .cursor_pointer()
+                                .rounded(theme::radius_sm())
+                                .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
+                                .child(widgets::icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
+                                .child(div().flex_1().child(label))
+                                .when_some(hint, |d, h| {
+                                    d.child(div().font_family(theme::mono_font()).text_xs().text_color(if hovered { theme::on_accent() } else { theme::text_dim() }).child(h))
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.tab_menu = None;
+                                    action(this, window, cx);
+                                    cx.notify();
+                                }))
+                        })),
+                ),
+                in_floating_strip,
+            ),
+        )
+    }
+}
