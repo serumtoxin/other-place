@@ -622,14 +622,39 @@ pub fn window_buttons(window: &Window) -> Option<gpui::Div> {
     Some(row)
 }
 
+/// The thickness of the resize strip the app draws inside each window edge.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const RESIZE_EDGE: f32 = 4.;
+/// The size of the corner grips, which reach further in than the edge strips.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const RESIZE_CORNER: f32 = 12.;
+
+/// How far in from a window edge the app's own resize grips reach.
+///
+/// Content that sits flush against an edge it can be resized from has to keep
+/// clear of this, or the grip (which is hit-tested above everything) quietly
+/// swallows the clicks meant for it. Zero wherever the window frame, and with
+/// it the grips, belong to the system.
+pub fn grip_room(window: &Window) -> f32 {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    if matches!(window.window_decorations(), Decorations::Client { .. })
+        && !window.is_maximized()
+        && !window.is_fullscreen()
+    {
+        return RESIZE_CORNER;
+    }
+    let _ = window;
+    0.
+}
+
 pub fn resize_handles(window: &Window) -> Vec<gpui::AnyElement> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     if let Decorations::Client { tiling } = window.window_decorations()
         && !window.is_maximized()
         && !window.is_fullscreen()
     {
-        const EDGE: f32 = 4.;
-        const CORNER: f32 = 12.;
+        const EDGE: f32 = RESIZE_EDGE;
+        const CORNER: f32 = RESIZE_CORNER;
         let handle = |id: &'static str, edge: ResizeEdge, cursor: CursorStyle| {
             div().id(id).absolute().occlude().cursor(cursor).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.start_window_resize(edge);
