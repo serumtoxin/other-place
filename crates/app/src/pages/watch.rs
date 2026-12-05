@@ -15,6 +15,7 @@ use crate::settings::MultistreamLayout;
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
+use crate::widgets::channel_search::{self, ChannelSearch};
 use crate::widgets::input::{InputEvent, TextInput, text_field};
 use crate::widgets::{self, Tooltip};
 
@@ -146,6 +147,7 @@ pub struct WatchPage {
     strip_hovered: bool,
     _hidden_refresh: Option<gpui::Task<()>>,
     adding: Option<(Entity<TextInput>, Subscription, AddTo)>,
+    add_search: ChannelSearch,
     about_open: bool,
     pub fullscreen: bool,
     pub theater: bool,
@@ -185,6 +187,7 @@ impl WatchPage {
             strip_hovered: false,
             _hidden_refresh: None,
             adding: None,
+            add_search: ChannelSearch::default(),
             about_open: false,
             fullscreen: false,
             theater: false,
@@ -463,18 +466,42 @@ impl WatchPage {
     fn toggle_add(&mut self, to: AddTo, window: &mut Window, cx: &mut Context<Self>) {
         let was = self.adding.take().map(|(_, _, t)| t);
         if was == Some(to) || crate::clicks::just_dismissed(add_key(to)) {
+            self.add_search.clear();
             cx.notify();
             return;
         }
         let input = cx.new(|cx| TextInput::new("Channel name", cx));
+        self.add_search.clear();
         let sub = cx.subscribe_in(&input, window, move |this: &mut WatchPage, input, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Changed => {
+                let query = input.read(cx).text().to_string();
+                this.add_search.query(&query, cx, |this, results| this.add_search.set_results(results));
+                cx.notify();
+            }
+            InputEvent::Down => {
+                if this.add_search.next() {
+                    cx.notify();
+                }
+            }
+            InputEvent::Up => {
+                if this.add_search.prev() {
+                    cx.notify();
+                }
+            }
             InputEvent::Submit => {
-                let login = input.read(cx).text().to_string();
+                let text = input.read(cx).text().to_string();
+                let login = this.add_search.pick(&text).unwrap_or_default();
                 this.adding = None;
-                this.add_to(to, &login, window, cx);
+                this.add_search.clear();
+                if !login.is_empty() {
+                    this.add_to(to, &login, window, cx);
+                } else {
+                    cx.notify();
+                }
             }
             InputEvent::Escape => {
                 this.adding = None;
+                this.add_search.clear();
                 cx.notify();
             }
             _ => {}
@@ -532,6 +559,7 @@ impl WatchPage {
         }
         self.active = 0;
         self.adding = None;
+        self.add_search.clear();
         self.parked = None;
         let channel = info.channel_login.to_lowercase();
         let source_live = info.kind == HistoryKind::Stream;
@@ -658,6 +686,7 @@ impl WatchPage {
         }
         ChatDock::global(cx).update(cx, |d, cx| d.player_stopped(cx));
         self.adding = None;
+        self.add_search.clear();
         self.sync_players(cx);
         self.save_tabs(cx);
         cx.emit(WatchEvent::TabsChanged);
@@ -1235,9 +1264,13 @@ impl WatchPage {
     fn render_add_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(AddTo, AnyElement)> {
         let (input, _, to) = self.adding.as_ref()?;
         let (input, to) = (input.clone(), *to);
+        let typed = input.read(cx).text().to_string();
+        let searching = !typed.trim().is_empty();
         let state = self.app_state.read(cx);
         let watching: Vec<String> = self.slots.iter().filter_map(|s| s.player.read(cx).info().map(|i| i.channel_login.to_lowercase())).collect();
-        let mut picks: Vec<(String, String, String, u64)> = if state.live.is_empty() {
+        let mut picks: Vec<(String, String, String, u64)> = if searching {
+            Vec::new()
+        } else if state.live.is_empty() {
             state.popular.iter().map(|s| (s.login.clone(), s.display_name.clone(), s.avatar.clone(), s.viewers)).collect()
         } else {
             state
@@ -1249,17 +1282,34 @@ impl WatchPage {
                 })
                 .collect()
         };
-        let filter = input.read(cx).text().to_lowercase();
-        picks.retain(|p| !watching.contains(&p.0.to_lowercase()) && (filter.is_empty() || p.0.contains(&filter) || p.1.to_lowercase().contains(&filter)));
+        picks.retain(|p| !watching.contains(&p.0.to_lowercase()));
         picks.sort_by_key(|p| std::cmp::Reverse(p.3));
         picks.truncate(8);
         let floating = self.fullscreen || self.theater;
         let below = to == AddTo::NewTab || floating;
         let corner = if below { gpui::Corner::TopRight } else { gpui::Corner::BottomRight };
-        let (title, hint) = match to {
-            AddTo::Grid => ("Add a stream", "Enter a channel name, or pick one below. Click a stream to hear it."),
-            AddTo::NewTab => ("Open in a new tab", "Enter a channel name, or pick one below."),
+        let results = if searching { self.add_search.results().to_vec() } else { Vec::new() };
+        let selected = self.add_search.selected();
+        let loading = self.add_search.loading();
+        let title = match to {
+            AddTo::Grid => "Add a stream",
+            AddTo::NewTab => "Open in a new tab",
         };
+        let hint = if searching {
+            "Pick a result, or press Enter to open the channel you typed."
+        } else {
+            match to {
+                AddTo::Grid => "Pick a live channel below, or type to search Twitch. Click a stream to hear it.",
+                AddTo::NewTab => "Pick a live channel below, or type to search Twitch.",
+            }
+        };
+        let pick = cx.listener(move |this, i: &usize, window, cx| {
+            if let Some(login) = this.add_search.login_at(*i) {
+                this.adding = None;
+                this.add_search.clear();
+                this.add_to(to, &login, window, cx);
+            }
+        });
         Some((
             to,
             popover_layer(
@@ -1281,11 +1331,20 @@ impl WatchPage {
                         .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
                             crate::clicks::dismissed(add_key(to));
                             this.adding = None;
+                            this.add_search.clear();
                             cx.notify();
                         }))
                         .child(widgets::section_title(title))
                         .child(text_field(&input, window, cx).h(px(32.)).px_3())
                         .child(div().text_xs().text_color(theme::text_dim()).child(hint))
+                        .when(searching && results.is_empty(), |d| {
+                            d.child(div().text_xs().text_color(theme::text_dim()).child(if loading {
+                                "Searching Twitch…"
+                            } else {
+                                "No channels found. Press Enter to use what you typed."
+                            }))
+                        })
+                        .children(channel_search::result_rows(&results, selected, "add-search-result", pick))
                         .children(picks.into_iter().enumerate().map(|(i, (login, name, avatar, viewers))| {
                             div()
                                 .id(("add-pick", i))
@@ -1301,6 +1360,7 @@ impl WatchPage {
                                 .child(div().font_family(theme::mono_font()).text_size(px(11.)).text_color(theme::readable_on(theme::live(), theme::surface_2(), 4.5)).child(widgets::format_count(viewers)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.adding = None;
+                                    this.add_search.clear();
                                     this.add_to(to, &login, window, cx);
                                 }))
                         })),
