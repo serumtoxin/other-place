@@ -701,7 +701,13 @@ impl WatchPage {
         TabLook { names, live, tip }
     }
 
-    pub(super) fn render_tab_strip(&self, popover: Option<AnyElement>, floating: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tab_strip(
+        &self,
+        popover: Option<AnyElement>,
+        grid_popover: Option<AnyElement>,
+        floating: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let count = self.tab_count();
         let dragging = cx.has_active_drag();
         let tabs: Vec<AnyElement> = (0..count)
@@ -816,6 +822,19 @@ impl WatchPage {
                     .overflow_x_scroll()
                     .children(tabs),
             )
+            .when(floating, |d| {
+                let can_add = self.slots.len() < MAX_STREAMS;
+                d.child(
+                    div()
+                        .relative()
+                        .child(
+                            widgets::icon_button("add-stream-floating", "grid", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::Grid, window, cx)))
+                                .when(!can_add, |b| b.opacity(0.4))
+                                .tooltip(move |_, cx| Tooltip::view(if can_add { "Add a stream side by side" } else { "Up to 6 streams side by side" }, cx)),
+                        )
+                        .children(grid_popover),
+                )
+            })
             .child(
                 div()
                     .relative()
