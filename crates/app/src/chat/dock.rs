@@ -324,6 +324,7 @@ impl ChatDock {
     fn start_edit(&mut self, ix: usize, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = ix.checked_sub(1).and_then(|i| self.tabs(cx).get(i).cloned()) else { return };
         self.adding = None;
+        self.add_search.clear();
         self.renaming = None;
         self.menu = None;
         let channels = cx.new(|cx| {
@@ -743,6 +744,7 @@ impl ChatDock {
                 this.add_search.clear();
                 this.add_tab(&spec, cx);
             } else {
+                this.add_search.clear();
                 input.update(cx, |input, cx| input.set_text(format!("{spec}, "), cx));
                 window.focus(&input.focus_handle(cx));
             }

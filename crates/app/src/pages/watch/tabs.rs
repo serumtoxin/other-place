@@ -824,16 +824,27 @@ impl WatchPage {
             )
             .when(floating, |d| {
                 let can_add = self.slots.len() < MAX_STREAMS;
+                let can_split = self.slots.len() > 1 && !self.spotlight;
+                let (split_icon, split_tip) = match self.split.flipped() {
+                    MultistreamLayout::Stacked => ("rows", "Stack the streams: one above the other"),
+                    MultistreamLayout::SideBySide => ("columns", "Put the streams side by side"),
+                };
                 d.child(
                     div()
                         .relative()
                         .child(
                             widgets::icon_button("add-stream-floating", "grid", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::Grid, window, cx)))
                                 .when(!can_add, |b| b.opacity(0.4))
-                                .tooltip(move |_, cx| Tooltip::view(if can_add { "Add a stream side by side" } else { "Up to 6 streams side by side" }, cx)),
+                                .tooltip(move |_, cx| Tooltip::view(if can_add { "Add another stream to this tab" } else { "Up to 6 streams per tab" }, cx)),
                         )
                         .children(grid_popover),
                 )
+                .when(can_split, |d| {
+                    d.child(
+                        widgets::icon_button("split-tiles-floating", split_icon, cx.listener(|this, _, _, cx| this.toggle_split(cx)))
+                            .tooltip(move |_, cx| Tooltip::view(split_tip, cx)),
+                    )
+                })
             })
             .child(
                 div()

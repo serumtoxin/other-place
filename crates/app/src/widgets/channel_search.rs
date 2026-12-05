@@ -31,8 +31,8 @@ impl ChannelSearch {
         &self.results
     }
 
-    pub fn selected(&self) -> usize {
-        self.selected
+    pub fn selected(&self) -> Option<usize> {
+        self.moved.then_some(self.selected)
     }
 
     pub fn loading(&self) -> bool {
@@ -172,7 +172,7 @@ pub fn complete_last_token(text: &str, login: &str) -> String {
 /// One row per channel, styled like the top bar's search results.
 pub fn result_rows(
     results: &[ChannelResult],
-    selected: usize,
+    selected: Option<usize>,
     id_prefix: &'static str,
     on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
@@ -191,7 +191,7 @@ pub fn result_rows(
                 .p_1p5()
                 .rounded(theme::radius_sm())
                 .cursor_pointer()
-                .when(i == selected, |d| d.bg(theme::accent_soft()))
+                .when(selected == Some(i), |d| d.bg(theme::accent_soft()))
                 .hover(|s| s.bg(theme::hover()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(widgets::live_avatar(result.avatar.clone(), px(28.), live))

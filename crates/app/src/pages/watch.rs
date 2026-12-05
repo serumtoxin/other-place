@@ -440,7 +440,7 @@ impl WatchPage {
     }
 
     /// Switch between side by side and stacked (top/bottom) tiles, remembering the choice per tab.
-    fn toggle_split(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_split(&mut self, cx: &mut Context<Self>) {
         self.split = self.split.flipped();
         self.tabs_changed(cx);
     }
