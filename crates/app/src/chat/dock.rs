@@ -28,6 +28,15 @@ struct Watching {
     in_tab: Option<u64>,
 }
 
+struct Editing {
+    tab_id: u64,
+    position: Point<Pixels>,
+    channels: Entity<TextInput>,
+    name: Entity<TextInput>,
+    invalid: bool,
+    _subs: Vec<Subscription>,
+}
+
 pub struct ChatDock {
     app_state: Entity<AppState>,
     selected: usize,
@@ -36,6 +45,7 @@ pub struct ChatDock {
     pool: HashMap<u64, Entity<ChatView>>,
     watching: Option<Watching>,
     renaming: Option<(usize, Entity<TextInput>, Subscription)>,
+    editing: Option<Editing>,
     adding: Option<(Entity<TextInput>, Subscription)>,
     menu: Option<(usize, Point<Pixels>)>,
     chat_subs: HashMap<gpui::EntityId, Subscription>,
@@ -77,6 +87,7 @@ impl ChatDock {
             pool: HashMap::new(),
             watching: None,
             renaming: None,
+            editing: None,
             adding: None,
             menu: None,
             chat_subs: HashMap::new(),
@@ -282,16 +293,7 @@ impl ChatDock {
     }
 
     fn add_tab(&mut self, spec: &str, cx: &mut Context<Self>) {
-        let channels: Vec<String> = spec
-            .split([',', ' ', '+'])
-            .map(|c| c.trim().trim_start_matches('#').to_lowercase())
-            .filter(|c| !c.is_empty())
-            .fold(Vec::new(), |mut v, c| {
-                if !v.contains(&c) {
-                    v.push(c);
-                }
-                v
-            });
+        let channels = normalize_channels(spec);
         if channels.is_empty() {
             return;
         }
@@ -314,6 +316,121 @@ impl ChatDock {
             self.selected = self.selected.saturating_sub(1);
         }
         cx.notify();
+    }
+
+    fn start_edit(&mut self, ix: usize, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = ix.checked_sub(1).and_then(|i| self.tabs(cx).get(i).cloned()) else { return };
+        self.adding = None;
+        self.renaming = None;
+        self.menu = None;
+        let channels = cx.new(|cx| {
+            let mut i = TextInput::new("Channel, or several: a, b, c", cx);
+            i.max_len = Some(200);
+            i.set_text(tab.channels.join(", "), cx);
+            i
+        });
+        let name = cx.new(|cx| {
+            let mut i = TextInput::new("Tab name (optional)", cx);
+            i.max_len = Some(32);
+            i.set_text(tab.name.clone().unwrap_or_default(), cx);
+            i
+        });
+        let mut subs = Vec::new();
+        for input in [&channels, &name] {
+            subs.push(cx.subscribe_in(input, window, move |this: &mut ChatDock, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Submit => this.save_edit(tab.id, window, cx),
+                InputEvent::Changed => {
+                    if let Some(editing) = this.editing.as_mut().filter(|e| e.invalid) {
+                        editing.invalid = false;
+                        cx.notify();
+                    }
+                }
+                InputEvent::Escape => {
+                    this.editing = None;
+                    cx.notify();
+                }
+                _ => {}
+            }));
+        }
+        window.focus(&channels.focus_handle(cx));
+        self.editing = Some(Editing { tab_id: tab.id, position, channels, name, invalid: false, _subs: subs });
+        cx.notify();
+    }
+
+    fn save_edit(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else { return };
+        let spec = editing.channels.read(cx).text().to_string();
+        let name = editing.name.read(cx).text().trim().to_string();
+        let name = (!name.is_empty()).then_some(name);
+        let channels = normalize_channels(&spec);
+        if channels.is_empty() {
+            if let Some(editing) = self.editing.as_mut() {
+                editing.invalid = true;
+            }
+            cx.notify();
+            return;
+        }
+        self.editing = None;
+        self.apply_tab_edit(tab_id, channels, name, window, cx);
+    }
+
+    fn apply_tab_edit(&mut self, tab_id: u64, channels: Vec<String>, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.tabs(cx).into_iter().find(|t| t.id == tab_id) else { return };
+        let channels_changed = old.channels != channels;
+        self.update_tabs(cx, |tabs| {
+            if let Some(t) = tabs.iter_mut().find(|t| t.id == tab_id) {
+                t.channels = channels.clone();
+                t.name = name;
+            }
+        });
+        self.selected = self.tabs(cx).iter().position(|t| t.id == tab_id).map_or(self.selected, |i| i + 1);
+        if channels_changed {
+            self.rebuild_tab(tab_id, channels, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn rebuild_tab(&mut self, tab_id: u64, channels: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let live = self.watching.as_ref().filter(|w| w.key.starts_with("live:")).map(|w| w.channel.clone());
+        let matches_live = live.as_ref().is_some_and(|c| channels.len() == 1 && channels[0] == *c);
+        let was_in_tab = self.watching.as_ref().is_some_and(|w| w.in_tab == Some(tab_id));
+
+        // The watched live stream no longer has this tab's chat. Give it its own view again.
+        let detached = was_in_tab && !matches_live;
+        if detached {
+            let old_watch = self.watching.as_mut().and_then(|w| {
+                w.in_tab = None;
+                w.chat.take()
+            });
+            if let Some(chat) = old_watch {
+                self.chat_subs.remove(&chat.entity_id());
+            }
+            if let Some(channel) = self.watching.as_ref().map(|w| w.channel.clone()) {
+                let chat = cx.new(|cx| ChatView::new_combined(vec![channel], window, cx));
+                self.watch_chat(&chat, cx);
+                if let Some(w) = self.watching.as_mut() {
+                    w.chat = Some(chat);
+                }
+            }
+        }
+
+        // If the edited tab now holds the watched live channel, reuse the view that was playing
+        // in the Now Playing tab instead of joining the room twice.
+        let reused = if matches_live { self.watching.as_mut().and_then(|w| w.chat.take()) } else { None };
+        let chat = match reused {
+            Some(chat) => chat,
+            None => {
+                let chat = cx.new(|cx| ChatView::new_combined(channels, window, cx));
+                self.watch_chat(&chat, cx);
+                chat
+            }
+        };
+        if matches_live && let Some(w) = self.watching.as_mut() {
+            w.in_tab = Some(tab_id);
+        }
+        if let Some(old) = self.pool.insert(tab_id, chat) {
+            self.chat_subs.remove(&old.entity_id());
+        }
     }
 
     fn start_rename(&mut self, ix: usize, current: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -348,6 +465,9 @@ impl ChatDock {
             cx.notify();
             return;
         }
+        self.editing = None;
+        self.renaming = None;
+        self.menu = None;
         let input = cx.new(|cx| TextInput::new("Channel, or several: a, b, c", cx));
         let sub = cx.subscribe_in(&input, window, |this: &mut ChatDock, input, ev: &InputEvent, _, cx| match ev {
             InputEvent::Submit => {
@@ -480,6 +600,9 @@ impl ChatDock {
                             this.menu = None;
                             cx.notify();
                         }))
+                        .child(item("tab-edit", "settings", "Edit tab…").on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_edit(ix, pos, window, cx);
+                        })))
                         .child(item("tab-rename", "note", "Rename").on_click(cx.listener(move |this, _, window, cx| {
                             this.menu = None;
                             this.start_rename(ix, label.clone(), window, cx);
@@ -490,6 +613,71 @@ impl ChatDock {
                                 this.close_tab(ix, cx);
                             })))
                         }),
+                ),
+            )
+            .with_priority(3)
+            .into_any_element(),
+        )
+    }
+
+    fn render_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (position, tab_id, channels, name, invalid) = {
+            let editing = self.editing.as_ref()?;
+            (editing.position, editing.tab_id, editing.channels.clone(), editing.name.clone(), editing.invalid)
+        };
+        let label = self.tabs(cx).iter().find(|t| t.id == tab_id).map(|t| t.label()).unwrap_or_default();
+        let field_label = |text: &'static str| {
+            div().font_family(theme::mono_font()).text_size(px(10.)).text_color(theme::text_muted()).child(text)
+        };
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(position).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("chat-tab-edit")
+                        .occlude()
+                        .w(px(320.))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .rounded(theme::radius_sm())
+                        .bg(theme::surface_2())
+                        .border(px(theme::border_w()))
+                        .border_color(theme::border())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.editing = None;
+                            cx.notify();
+                        }))
+                        .child(widgets::section_title("Edit chat tab"))
+                        .child(div().text_xs().text_color(theme::text_dim()).child(format!("Editing {label}")))
+                        .child(field_label("CHANNELS"))
+                        .child(text_field(&channels, window, cx).h(px(30.)).px_3())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if invalid { theme::live() } else { theme::text_dim() })
+                                .child(if invalid {
+                                    "Enter at least one channel."
+                                } else {
+                                    "Separate channels with commas, spaces, or +. One channel opens its chat; several combine them into one list."
+                                }),
+                        )
+                        .child(field_label("TAB NAME (OPTIONAL)"))
+                        .child(text_field(&name, window, cx).h(px(30.)).px_3())
+                        .child(div().text_xs().text_color(theme::text_dim()).child("Leave the name empty to use the channel names."))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(widgets::button("chat-tab-edit-cancel", "Cancel", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                                    this.editing = None;
+                                    cx.notify();
+                                })))
+                                .child(widgets::button("chat-tab-edit-save", "Save", widgets::ButtonStyle::Primary, cx.listener(move |this, _, window, cx| {
+                                    this.save_edit(tab_id, window, cx);
+                                }))),
+                        ),
                 ),
             )
             .with_priority(3)
@@ -580,6 +768,7 @@ impl Render for ChatDock {
         let bare = theme::chat_chrome_hidden();
         let tab_bar = (!bare).then(|| self.render_tab_bar(window, cx));
         let add = if bare { None } else { self.render_add(window, cx) };
+        let edit = if bare { None } else { self.render_edit(window, cx) };
         let menu = if bare { None } else { self.render_menu(cx) };
         div()
             .id("chat-dock")
@@ -590,6 +779,7 @@ impl Render for ChatDock {
             .children(tab_bar)
             .child(div().flex_1().min_h_0().child(body))
             .children(add)
+            .children(edit)
             .children(menu)
     }
 }
@@ -600,5 +790,29 @@ impl Focusable for ChatDock {
             Some(c) => c.focus_handle(cx),
             None => cx.focus_handle(),
         }
+    }
+}
+
+fn normalize_channels(spec: &str) -> Vec<String> {
+    spec.split([',', ' ', '+'])
+        .map(|c| c.trim().trim_start_matches('#').to_lowercase())
+        .filter(|c| !c.is_empty())
+        .fold(Vec::new(), |mut v, c| {
+            if !v.contains(&c) {
+                v.push(c);
+            }
+            v
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_channels;
+
+    #[test]
+    fn normalizes_channel_specs() {
+        assert_eq!(normalize_channels(" #Foo, bar + FOO  baz "), ["foo", "bar", "baz"]);
+        assert_eq!(normalize_channels("solo"), ["solo"]);
+        assert_eq!(normalize_channels(" , + # "), Vec::<String>::new());
     }
 }
