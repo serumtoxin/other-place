@@ -29,6 +29,27 @@ pub struct SavedWatchTab {
     pub active: usize,
     pub spotlight: bool,
     pub main: bool,
+    pub split: MultistreamLayout,
+}
+
+/// How the tiles of a multi-stream tab are arranged.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MultistreamLayout {
+    /// Streams next to each other, left to right.
+    #[default]
+    SideBySide,
+    /// Streams one above the other, top to bottom.
+    Stacked,
+}
+
+impl MultistreamLayout {
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::SideBySide => Self::Stacked,
+            Self::Stacked => Self::SideBySide,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -478,5 +499,19 @@ mod following_tests {
         assert_eq!(f.section_of("a"), FollowSection::Rest);
         f.move_to("c", FollowSection::Rest, Some("c"));
         assert_eq!(f.order, ["c", "b", "a"]);
+    }
+}
+
+#[cfg(test)]
+mod watch_tab_tests {
+    use super::*;
+
+    #[test]
+    fn old_tabs_restore_as_side_by_side() {
+        let tab: SavedWatchTab = serde_json::from_str(r#"{"streams":[],"active":0,"spotlight":false,"main":false}"#).unwrap();
+        assert_eq!(tab.split, MultistreamLayout::SideBySide);
+        assert_eq!(MultistreamLayout::Stacked.flipped(), MultistreamLayout::SideBySide);
+        let stacked: SavedWatchTab = serde_json::from_str(r#"{"split":"stacked"}"#).unwrap();
+        assert_eq!(stacked.split, MultistreamLayout::Stacked);
     }
 }

@@ -11,6 +11,7 @@ use crate::chat::dock::ChatDock;
 use crate::nav::{self, NavRequest};
 use crate::player_view::{PlayerEvent, PlayerView, WatchInfo};
 use crate::runtime;
+use crate::settings::MultistreamLayout;
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
@@ -61,11 +62,12 @@ struct Tab {
     active: usize,
     spotlight: bool,
     main: bool,
+    split: MultistreamLayout,
 }
 
 impl Tab {
     fn one(stream: Parked) -> Self {
-        Self { streams: vec![stream], active: 0, spotlight: false, main: false }
+        Self { streams: vec![stream], active: 0, spotlight: false, main: false, split: MultistreamLayout::default() }
     }
 }
 
@@ -133,6 +135,7 @@ pub struct WatchPage {
     slots: Vec<Slot>,
     active: usize,
     spotlight: bool,
+    split: MultistreamLayout,
     main: bool,
     dragged_tile: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     tabs: Vec<Tab>,
@@ -171,6 +174,7 @@ impl WatchPage {
             slots: Vec::new(),
             active: 0,
             spotlight: false,
+            split: MultistreamLayout::default(),
             main: false,
             dragged_tile: Default::default(),
             tabs: Vec::new(),
@@ -429,6 +433,12 @@ impl WatchPage {
             self.focus_stream(ix, window, cx);
         }
         self.spotlight = ix.is_some() && self.slots.len() > 1;
+        self.tabs_changed(cx);
+    }
+
+    /// Switch between side by side and stacked (top/bottom) tiles, remembering the choice per tab.
+    fn toggle_split(&mut self, cx: &mut Context<Self>) {
+        self.split = self.split.flipped();
         self.tabs_changed(cx);
     }
 
@@ -702,7 +712,7 @@ impl Render for WatchPage {
         let active = &self.slots[self.active];
         let info = active.player.read(cx).info().cloned();
         let can_add = self.slots.len() < MAX_STREAMS;
-        let side_by_side = self.slots.len() > 1;
+        let multi = self.slots.len() > 1;
         let combined = settings.chat.combine_multistream_chat;
 
         let info_bar = info.clone().filter(|_| !self.fullscreen && !self.theater).map(|info| {
@@ -834,12 +844,23 @@ impl Render for WatchPage {
                                 .child(
                                     widgets::icon_button("add-stream", "grid", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::Grid, window, cx)))
                                         .when(!can_add, |b| b.opacity(0.4))
-                                        .tooltip(move |_, cx| Tooltip::view(if can_add { "Add a stream side by side" } else { "Up to 6 streams side by side" }, cx)),
+                                        .tooltip(move |_, cx| Tooltip::view(if can_add { "Add another stream to this tab" } else { "Up to 6 streams per tab" }, cx)),
                                 )
                                 .children(grid_popover),
                         )
-                        .when(side_by_side, |d| {
-                            d.child(
+                        .when(multi, |d| {
+                            // The icon previews the layout the click switches to.
+                            let (icon_name, tip) = match self.split.flipped() {
+                                MultistreamLayout::Stacked => ("rows", "Stack the streams: one above the other"),
+                                MultistreamLayout::SideBySide => ("columns", "Put the streams side by side"),
+                            };
+                            d.when(!self.spotlight, |d| {
+                                d.child(
+                                    widgets::icon_button("split-tiles", icon_name, cx.listener(|this, _, _, cx| this.toggle_split(cx)))
+                                        .tooltip(move |_, cx| Tooltip::view(tip, cx)),
+                                )
+                            })
+                            .child(
                                 widgets::icon_button_tinted("combine-chats", "message", if combined { theme::accent_ink() } else { theme::text() }, cx.listener(|this, _, _, cx| this.toggle_combined_chat(cx)))
                                     .tooltip(move |_, cx| Tooltip::view(if combined { "Chats combined: click for only the chat of the stream you hear" } else { "Combine these streams' chats into one" }, cx)),
                             )
@@ -1084,7 +1105,7 @@ impl WatchPage {
                 )
                 .into_any_element();
         }
-        let cols = if n <= 4 { 2 } else { 3 };
+        let cols = grid_columns(self.split, n);
         let rows: Vec<Vec<usize>> = (0..n).collect::<Vec<_>>().chunks(cols).map(|c| c.to_vec()).collect();
         tiles
             .children(rows.into_iter().map(|row| {
@@ -1161,7 +1182,7 @@ impl WatchPage {
                         TileKind::Front => d.child(
                             widgets::icon_button("tile-grid", "grid", cx.listener(|this, _, window, cx| this.set_spotlight(None, window, cx)))
                                 .bg(theme::overlay())
-                                .tooltip(|_, cx| Tooltip::view("Back to side by side", cx)),
+                                .tooltip(|_, cx| Tooltip::view("Back to the grid", cx)),
                         ),
                         TileKind::Small => d,
                     })
@@ -1293,6 +1314,19 @@ fn add_key(to: AddTo) -> &'static str {
     }
 }
 
+/// Number of tiles per row. Side by side prefers more columns, stacked prefers more rows,
+/// so the two layouts are transposes of each other and only diverge when it helps.
+fn grid_columns(split: MultistreamLayout, n: usize) -> usize {
+    if n < 2 {
+        return 1;
+    }
+    let preferred = if n <= 4 { 2 } else { 3 };
+    match split {
+        MultistreamLayout::SideBySide => preferred.min(n),
+        MultistreamLayout::Stacked => n.div_ceil(preferred.min(n)),
+    }
+}
+
 fn p_muted_default(cx: &gpui::App) -> bool {
     AppState::global(cx).read(cx).settings.player.muted
 }
@@ -1302,5 +1336,28 @@ pub(super) fn popover_layer(popover: gpui::Anchored, in_floating_strip: bool) ->
         popover.into_any_element()
     } else {
         gpui::deferred(popover).with_priority(3).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::grid_columns;
+    use crate::settings::MultistreamLayout;
+
+    #[test]
+    fn stacked_is_the_transpose_of_side_by_side() {
+        // Two streams: side by side, or one above the other.
+        assert_eq!(grid_columns(MultistreamLayout::SideBySide, 2), 2);
+        assert_eq!(grid_columns(MultistreamLayout::Stacked, 2), 1);
+        // Three and four streams land on the same 2x2 grid either way.
+        for n in [3, 4] {
+            assert_eq!(grid_columns(MultistreamLayout::SideBySide, n), 2);
+            assert_eq!(grid_columns(MultistreamLayout::Stacked, n), 2);
+        }
+        // Five and six streams swap between three columns and two (three stacked rows).
+        for n in [5, 6] {
+            assert_eq!(grid_columns(MultistreamLayout::SideBySide, n), 3);
+            assert_eq!(grid_columns(MultistreamLayout::Stacked, n), 2);
+        }
     }
 }

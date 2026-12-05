@@ -10,7 +10,7 @@ use gpui::{
 use super::{AddTo, MAX_STREAMS, Parked, Slot, Tab, WatchEvent, WatchPage};
 use crate::chat::dock::ChatDock;
 use crate::player_view::WatchInfo;
-use crate::settings::{SavedStream, SavedWatchTab, WatchTabs};
+use crate::settings::{MultistreamLayout, SavedStream, SavedWatchTab, WatchTabs};
 use crate::userdata::HistoryKind;
 use crate::widgets::{self, ImageTooltip, Tooltip};
 use crate::{runtime, theme};
@@ -209,7 +209,7 @@ impl WatchPage {
             }
             streams.push(p);
         }
-        (!streams.is_empty()).then_some(Tab { streams, active, spotlight: self.spotlight, main: self.main })
+        (!streams.is_empty()).then_some(Tab { streams, active, spotlight: self.spotlight, main: self.main, split: self.split })
     }
 
     pub(super) fn park_shown(&mut self, cx: &mut Context<Self>) -> Option<Tab> {
@@ -227,6 +227,7 @@ impl WatchPage {
         self.slots.truncate(1);
         self.active = 0;
         self.spotlight = false;
+        self.split = MultistreamLayout::default();
         self.main = false;
         tab
     }
@@ -239,6 +240,7 @@ impl WatchPage {
         }
         self.active = tab.active.min(n.saturating_sub(1));
         self.spotlight = tab.spotlight;
+        self.split = tab.split;
         self.main = tab.main;
         self.sync_players(cx);
         for (i, parked) in tab.streams.into_iter().enumerate() {
@@ -405,7 +407,8 @@ impl WatchPage {
             None => {}
         }
         if let Some(m) = self.tabs.iter().position(|t| t.main) {
-            self.tabs.remove(m);
+            let main = self.tabs.remove(m);
+            self.split = main.split;
             self.tab = m;
         }
     }
@@ -583,7 +586,7 @@ impl WatchPage {
             } else {
                 &self.tabs[self.hidden_index(pos)]
             };
-            tabs.push(SavedWatchTab { streams: tab.streams.iter().map(Parked::saved).collect(), active: tab.active, spotlight: tab.spotlight, main: tab.main });
+            tabs.push(SavedWatchTab { streams: tab.streams.iter().map(Parked::saved).collect(), active: tab.active, spotlight: tab.spotlight, main: tab.main, split: tab.split });
         }
         let saved = WatchTabs { tabs, shown: shown_at };
         if self.app_state.read(cx).settings.watch_tabs != saved {
@@ -597,7 +600,13 @@ impl WatchPage {
             .tabs
             .iter()
             .filter(|t| !t.streams.is_empty())
-            .map(|t| Tab { streams: t.streams.iter().map(Parked::from_saved).collect(), active: t.active.min(t.streams.len() - 1), spotlight: t.spotlight, main: t.main })
+            .map(|t| Tab {
+                streams: t.streams.iter().map(Parked::from_saved).collect(),
+                active: t.active.min(t.streams.len() - 1),
+                spotlight: t.spotlight,
+                main: t.main,
+                split: t.split,
+            })
             .collect();
         if tabs.is_empty() {
             return;
