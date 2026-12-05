@@ -683,19 +683,20 @@ impl Render for WatchPage {
             cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
         }
         self.active = self.active.min(self.slots.len() - 1);
-        let (mut grid_popover, mut tab_popover) = (None, None);
-        match self.render_add_popover(window, cx) {
-            Some((AddTo::Grid, p)) => grid_popover = Some(p),
-            Some((AddTo::NewTab, p)) => tab_popover = Some(p),
-            None => {}
-        }
+        let (grid_popover, tab_popover) = match self.render_add_popover(window, cx) {
+            Some((AddTo::Grid, p)) => (Some(p), None),
+            Some((AddTo::NewTab, p)) => (None, Some(p)),
+            None => (None, None),
+        };
         let floating = self.fullscreen || self.theater;
         let strip_up = !floating
             || self.strip_hovered
             || self.tab_menu.is_some()
             || tab_popover.is_some()
+            || grid_popover.is_some()
             || self.slots.iter().any(|s| s.player.read(cx).controls_shown());
-        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, floating, cx));
+        let (strip_grid_popover, info_grid_popover) = if floating { (grid_popover, None) } else { (None, grid_popover) };
+        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, strip_grid_popover, floating, cx));
         let (strip_above, strip_over) = if floating { (None, tab_strip) } else { (tab_strip, None) };
         let strip_top = if self.fullscreen { 8. } else { 4. };
         let (room_left, room_right) = if self.fullscreen { (0., 0.) } else { crate::topbar::buttons_room(window) };
@@ -836,7 +837,7 @@ impl Render for WatchPage {
                                         .when(!can_add, |b| b.opacity(0.4))
                                         .tooltip(move |_, cx| Tooltip::view(if can_add { "Add a stream side by side" } else { "Up to 6 streams side by side" }, cx)),
                                 )
-                                .children(grid_popover),
+                                .children(info_grid_popover),
                         )
                         .when(side_by_side, |d| {
                             d.child(
@@ -1231,9 +1232,12 @@ impl WatchPage {
         picks.retain(|p| !watching.contains(&p.0.to_lowercase()) && (filter.is_empty() || p.0.contains(&filter) || p.1.to_lowercase().contains(&filter)));
         picks.sort_by_key(|p| std::cmp::Reverse(p.3));
         picks.truncate(8);
-        let (corner, title, hint) = match to {
-            AddTo::Grid => (gpui::Corner::BottomRight, "Add a stream", "Enter a channel name, or pick one below. Click a stream to hear it."),
-            AddTo::NewTab => (gpui::Corner::TopRight, "Open in a new tab", "Enter a channel name, or pick one below."),
+        let floating = self.fullscreen || self.theater;
+        let below = to == AddTo::NewTab || floating;
+        let corner = if below { gpui::Corner::TopRight } else { gpui::Corner::BottomRight };
+        let (title, hint) = match to {
+            AddTo::Grid => ("Add a stream", "Enter a channel name, or pick one below. Click a stream to hear it."),
+            AddTo::NewTab => ("Open in a new tab", "Enter a channel name, or pick one below."),
         };
         Some((
             to,
@@ -1242,8 +1246,8 @@ impl WatchPage {
                     div()
                         .id("add-stream-popover")
                         .occlude()
-                        .when(to == AddTo::Grid, |d| d.mb_2())
-                        .when(to == AddTo::NewTab, |d| d.mt_2())
+                        .when(below, |d| d.mt_2())
+                        .when(!below, |d| d.mb_2())
                         .w(px(300.))
                         .flex()
                         .flex_col()
@@ -1280,7 +1284,7 @@ impl WatchPage {
                                 }))
                         })),
                 ),
-                to == AddTo::NewTab && (self.fullscreen || self.theater),
+                floating,
             ),
         ))
     }
