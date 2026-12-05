@@ -14,6 +14,7 @@ use crate::settings::ChatTab;
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
+use crate::widgets::channel_search::{self, ChannelSearch};
 use crate::widgets::input::{InputEvent, TextInput, text_field};
 use crate::widgets::{self, icon, icon_button};
 
@@ -37,6 +38,7 @@ pub struct ChatDock {
     watching: Option<Watching>,
     renaming: Option<(usize, Entity<TextInput>, Subscription)>,
     adding: Option<(Entity<TextInput>, Subscription)>,
+    add_search: ChannelSearch,
     menu: Option<(usize, Point<Pixels>)>,
     chat_subs: HashMap<gpui::EntityId, Subscription>,
     _subs: Vec<Subscription>,
@@ -78,6 +80,7 @@ impl ChatDock {
             watching: None,
             renaming: None,
             adding: None,
+            add_search: ChannelSearch::default(),
             menu: None,
             chat_subs: HashMap::new(),
             _subs: subs,
@@ -345,18 +348,43 @@ impl ChatDock {
 
     fn toggle_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.adding.take().is_some() || crate::clicks::just_dismissed("dock-add") {
+            self.add_search.clear();
             cx.notify();
             return;
         }
         let input = cx.new(|cx| TextInput::new("Channel, or several: a, b, c", cx));
+        self.add_search.clear();
         let sub = cx.subscribe_in(&input, window, |this: &mut ChatDock, input, ev: &InputEvent, _, cx| match ev {
+            InputEvent::Changed => {
+                let text = input.read(cx).text().to_string();
+                let token = channel_search::last_token(&text).1.to_string();
+                this.add_search.query(&token, cx, |this, results| this.add_search.set_results(results));
+                cx.notify();
+            }
+            InputEvent::Down => {
+                if this.add_search.next() {
+                    cx.notify();
+                }
+            }
+            InputEvent::Up => {
+                if this.add_search.prev() {
+                    cx.notify();
+                }
+            }
             InputEvent::Submit => {
-                let spec = input.read(cx).text().to_string();
+                let text = input.read(cx).text().to_string();
+                let token = channel_search::last_token(&text).1.to_string();
+                let spec = match this.add_search.pick(&token) {
+                    Some(login) => channel_search::complete_last_token(&text, &login),
+                    None => text,
+                };
                 this.adding = None;
+                this.add_search.clear();
                 this.add_tab(&spec, cx);
             }
             InputEvent::Escape => {
                 this.adding = None;
+                this.add_search.clear();
                 cx.notify();
             }
             _ => {}
@@ -500,6 +528,29 @@ impl ChatDock {
     fn render_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (input, _) = self.adding.as_ref()?;
         let input = input.clone();
+        let text = input.read(cx).text().to_string();
+        let token = channel_search::last_token(&text).1.to_string();
+        let searching = !token.is_empty();
+        let results = if searching { self.add_search.results().to_vec() } else { Vec::new() };
+        let selected = self.add_search.selected();
+        let loading = self.add_search.loading();
+        let pick = cx.listener(move |this, i: &usize, window, cx| {
+            let Some(login) = this.add_search.login_at(*i) else { return };
+            let Some((input, _)) = this.adding.as_ref() else { return };
+            let input = input.clone();
+            let text = input.read(cx).text().to_string();
+            let (prefix, _) = channel_search::last_token(&text);
+            let spec = channel_search::complete_last_token(&text, &login);
+            if prefix.trim().is_empty() {
+                this.adding = None;
+                this.add_search.clear();
+                this.add_tab(&spec, cx);
+            } else {
+                input.update(cx, |input, cx| input.set_text(format!("{spec}, "), cx));
+                window.focus(&input.focus_handle(cx));
+            }
+            cx.notify();
+        });
         Some(
             div()
                 .id("chat-add-tab")
@@ -519,10 +570,19 @@ impl ChatDock {
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     crate::clicks::dismissed("dock-add");
                     this.adding = None;
+                    this.add_search.clear();
                     cx.notify();
                 }))
                 .child(widgets::section_title("New chat tab"))
                 .child(text_field(&input, window, cx).h(px(30.)).px_3())
+                .when(searching && results.is_empty(), |d| {
+                    d.child(div().text_xs().text_color(theme::text_dim()).child(if loading {
+                        "Searching Twitch…"
+                    } else {
+                        "No channels found. Press Enter to use what you typed."
+                    }))
+                })
+                .children(channel_search::result_rows(&results, selected, "chat-add-result", pick))
                 .child(
                     div()
                         .text_xs()

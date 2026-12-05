@@ -1,3 +1,4 @@
+pub mod channel_search;
 pub mod ink;
 pub mod input;
 mod text;
