@@ -430,6 +430,13 @@ fn columns(window: f32, list_shown: bool, rail_pref: bool, chat: Option<f32>) ->
     Columns { rail, squeezed, chat }
 }
 
+/// Room the chat dock needs at the right edge of the window: window chrome
+/// (drag strips) has to stop where the dock starts, or it covers controls the
+/// user can see.
+fn theater_drag_right(chat_shown: bool, chat_width: f32) -> f32 {
+    if chat_shown { chat_width + CHAT_GRIP } else { 0. }
+}
+
 fn active_page(route: &Route) -> ActivePage {
     match route {
         Route::Browse | Route::Category(_) => ActivePage::Browse,
@@ -676,13 +683,21 @@ impl Render for Root {
                 d.child(colophon(&self.route, dose, self.watching_since.is_some()))
             })
             .when(theater && !window.is_fullscreen(), |d| {
+                // This strip is window chrome: dragging it moves the window and
+                // double-clicking maximizes it. In theater the top bar is gone,
+                // so it is the only drag area — but the chat dock also starts at
+                // the window's top edge, and an occluding strip over the dock
+                // silently eats the top 26px of its tab bar (most of the + and
+                // of the tabs). Stop at the dock so nothing visible is
+                // unclickable.
+                let chrome_room = theater_drag_right(chat_shown, chat_width);
                 d.child(
                     div()
                         .id("theater-titlebar")
                         .absolute()
                         .top_0()
                         .left_0()
-                        .right_0()
+                        .right(px(chrome_room))
                         .h(px(26.))
                         .occlude()
                         .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
@@ -729,5 +744,19 @@ mod tests {
     fn no_chat_panel_no_chat_width() {
         assert_eq!(columns(800., true, false, None), Columns { rail: false, squeezed: false, chat: 0. });
         assert_eq!(columns(600., true, false, None), Columns { rail: true, squeezed: true, chat: 0. });
+    }
+
+    #[test]
+    fn the_theater_drag_strip_stops_at_the_chat_dock() {
+        // In theater the top bar is gone and the dock starts at the window's top
+        // edge. The strip is 26 tall and occludes; the dock's tab bar is 39 tall
+        // with a 30px + button 4px in from those edges, so a strip that reached
+        // the dock would leave only the button's bottom 8px clickable.
+        for width in [800., 1100., 1416., 2200.] {
+            let cols = columns(width, false, true, Some(340.));
+            let dock_left = width - (cols.chat + CHAT_GRIP);
+            assert_eq!(width - theater_drag_right(true, cols.chat), dock_left);
+        }
+        assert_eq!(theater_drag_right(false, 340.), 0.);
     }
 }

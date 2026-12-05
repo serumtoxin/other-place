@@ -424,6 +424,14 @@ impl ChatDock {
             })
             .collect();
 
+        // A client-decorated window draws its own resize grips over the outer
+        // pixels of the window. The tab bar can sit right in the window's
+        // top-right corner (in theater there is no top bar above it), where the
+        // corner grip would swallow the top-right of the + button: keep the
+        // whole bar's content inside the grips. None of this exists on macOS,
+        // Windows or a server-decorated window, so the padding stays 4px there.
+        let grip = crate::topbar::grip_room(window);
+
         div()
             .id("chat-tab-bar")
             .flex()
@@ -431,6 +439,7 @@ impl ChatDock {
             .items_center()
             .gap_1()
             .p_1()
+            .when(grip > 0., |d| d.pr(px(grip)))
             .bg(theme::chat_surface())
             .border_b_1()
             .border_color(theme::border())
