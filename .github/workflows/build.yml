@@ -4,11 +4,11 @@
 # - Every push to main replaces the `dev` prerelease with the new build. The
 #   run number is the build number: compiled in as OTHER_PLACE_BUILD and
 #   published as the release name "Build <n>", which is how installed copies
-#   tell that a build is newer. Linux and Windows dev builds install newer
-#   ones themselves (crates/app/src/updates.rs).
+#   tell that a build is newer. Installed copies offer an in-app update prompt
+#   on macOS, Linux, and Windows (crates/app/src/updates.rs).
 # - Every pushed tag v* (e.g. v0.1.0, matching the version in Cargo.toml)
 #   publishes a release of that name. Release builds carry no build number:
-#   they only tell the user when a newer release is out.
+#   they offer an in-app update prompt when a newer release is out.
 # - Run from the Actions tab on another branch, it only checks the build.
 name: Build
 
@@ -64,6 +64,8 @@ jobs:
           strip --strip-debug -o dist/other-place/other-place target/release/other-place
           cp crates/app/assets/icon/dock/frog.png dist/other-place/other-place.png
           cp scripts/linux-update.sh dist/other-place/
+          cp uninstall.sh dist/other-place/
+          chmod 0755 dist/other-place/linux-update.sh dist/other-place/uninstall.sh
           tar -C dist -czf other-place-linux-x86_64.tar.gz other-place
           dist/other-place/other-place --version
 

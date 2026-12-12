@@ -44,7 +44,9 @@ struct Toast {
 enum Target {
     Channel(String),
     Link(String),
-    Restart(Option<std::path::PathBuf>),
+    UpdateAvailable(crate::updates::AvailableUpdate),
+    Updating,
+    UpdateFailed(crate::updates::AvailableUpdate),
     Nothing,
 }
 
@@ -159,11 +161,47 @@ impl Notifier {
         cx.notify();
     }
 
-    pub fn restart_notice(&mut self, title: String, body: String, exe: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
-        self.toasts.retain(|t| !matches!(t.target, Target::Restart(_)));
+    pub fn update_available(&mut self, update: crate::updates::AvailableUpdate, cx: &mut Context<Self>) {
+        if self.toasts.iter().any(|t| matches!(t.target, Target::Updating)) {
+            return;
+        }
+        self.toasts.retain(|t| {
+            !matches!(t.target, Target::UpdateAvailable(_) | Target::UpdateFailed(_))
+        });
         self.next_toast += 1;
         let id = self.next_toast;
-        self.toasts.push(Toast { id, target: Target::Restart(exe), avatar: None, title, body });
+        let title = update.title();
+        let body = update.prompt_body();
+        self.toasts.push(Toast { id, target: Target::UpdateAvailable(update), avatar: None, title, body });
+        cx.notify();
+    }
+
+    pub fn set_update_progress(&mut self, id: u64, title: String, body: String, cx: &mut Context<Self>) {
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.target = Target::Updating;
+            t.title = title;
+            t.body = body;
+        } else {
+            self.toasts.push(Toast { id, target: Target::Updating, avatar: None, title, body });
+        }
+        cx.notify();
+    }
+
+    pub fn set_update_failed(
+        &mut self,
+        id: u64,
+        title: String,
+        body: String,
+        update: crate::updates::AvailableUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.target = Target::UpdateFailed(update);
+            t.title = title;
+            t.body = body;
+        } else {
+            self.toasts.push(Toast { id, target: Target::UpdateFailed(update), avatar: None, title, body });
+        }
         cx.notify();
     }
 
@@ -221,8 +259,9 @@ impl Notifier {
                         .p_3()
                         .rounded(theme::radius_sm())
                         .bg(theme::surface_2())
-                        .border(px(theme::border_w()))
+                        .border(theme::border_px())
                         .border_color(theme::border())
+                        .shadow(theme::popover_shadow())
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             if let Some((login, ..)) = this.popover.take() {
                                 crate::clicks::dismissed(format!("notify:{login}"));
@@ -248,12 +287,6 @@ impl Render for Notifier {
             .toasts
             .iter()
             .map(|t| {
-                let target = match &t.target {
-                    Target::Channel(login) => Target::Channel(login.clone()),
-                    Target::Link(url) => Target::Link(url.clone()),
-                    Target::Restart(exe) => Target::Restart(exe.clone()),
-                    Target::Nothing => Target::Nothing,
-                };
                 let id = t.id;
                 let picture = match &t.avatar {
                     Some(avatar) => widgets::live_avatar(avatar.clone(), px(40.), true).into_any_element(),
@@ -269,58 +302,152 @@ impl Render for Notifier {
                             .into_any_element()
                     }
                 };
+                let clickable = matches!(t.target, Target::Channel(_) | Target::Link(_));
+                let updating = matches!(t.target, Target::Updating);
+                let actions: Option<AnyElement> = match &t.target {
+                    Target::UpdateAvailable(update) => {
+                        let can_install = update.can_install();
+                        let update = update.clone();
+                        Some(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .pt_1()
+                                .child(widgets::button(
+                                    ("toast-update-now", id),
+                                    if can_install { "Update now" } else { "Download" },
+                                    widgets::ButtonStyle::Primary,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if can_install {
+                                            crate::updates::start_install(update.clone(), id, cx);
+                                        } else {
+                                            cx.open_url(&update.html_url);
+                                            this.toasts.retain(|t| t.id != id);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(widgets::button(
+                                    ("toast-update-later", id),
+                                    "Not right now",
+                                    widgets::ButtonStyle::Secondary,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toasts.retain(|t| t.id != id);
+                                        cx.notify();
+                                    }),
+                                ))
+                                .into_any_element(),
+                        )
+                    }
+                    Target::UpdateFailed(update) => {
+                        let update_retry = update.clone();
+                        let url = update.html_url.clone();
+                        Some(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .pt_1()
+                                .child(widgets::button(
+                                    ("toast-update-retry", id),
+                                    "Retry",
+                                    widgets::ButtonStyle::Primary,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::updates::start_install(update_retry.clone(), id, cx);
+                                    }),
+                                ))
+                                .child(widgets::button(
+                                    ("toast-update-dl", id),
+                                    "Download",
+                                    widgets::ButtonStyle::Secondary,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.open_url(&url);
+                                        this.toasts.retain(|t| t.id != id);
+                                        cx.notify();
+                                    }),
+                                ))
+                                .into_any_element(),
+                        )
+                    }
+                    _ => None,
+                };
+                let click_target = match &t.target {
+                    Target::Channel(login) => Some(Target::Channel(login.clone())),
+                    Target::Link(url) => Some(Target::Link(url.clone())),
+                    _ => None,
+                };
+                let card_w = if actions.is_some() || updating { px(350.) } else { px(320.) };
                 div()
                     .id(("toast", t.id))
                     .occlude()
-                    .w(px(320.))
+                    .w(card_w)
                     .flex()
-                    .items_center()
-                    .gap_3()
+                    .flex_col()
+                    .gap_2()
                     .p_3()
                     .rounded(theme::radius_sm())
                     .bg(theme::surface_2())
-                    .border(px(theme::border_w()))
+                    .border(theme::border_px())
                     .border_color(theme::border())
-                    .when(!matches!(target, Target::Nothing), |d| d.cursor_pointer().hover(|s| s.border_color(theme::accent())))
-                    .child(picture)
+                    .shadow(theme::popover_shadow())
+                    .when(clickable, |d| d.cursor_pointer().hover(|s| s.border_color(theme::accent())))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(if t.avatar.is_some() {
-                                widgets::fit_text("toast-title", t.title.clone(), 1).text_sm().font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).into_any_element()
-                            } else {
-                                div().text_sm().font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).child(t.title.clone()).into_any_element()
-                            })
-                            .child(if t.avatar.is_some() {
-                                widgets::fit_text("toast-body", t.body.clone(), 1).text_xs().text_color(theme::text_muted()).into_any_element()
-                            } else {
-                                div().text_xs().text_color(theme::text_muted()).child(t.body.clone()).into_any_element()
+                            .items_center()
+                            .gap_3()
+                            .child(picture)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(if t.avatar.is_some() {
+                                        widgets::fit_text("toast-title", t.title.clone(), 1)
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(theme::text())
+                                            .into_any_element()
+                                    } else {
+                                        div().text_sm().font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).child(t.title.clone()).into_any_element()
+                                    })
+                                    .child(if t.avatar.is_some() {
+                                        widgets::fit_text("toast-body", t.body.clone(), 1)
+                                            .text_xs()
+                                            .text_color(theme::text_muted())
+                                            .into_any_element()
+                                    } else {
+                                        div().text_xs().text_color(theme::text_muted()).child(t.body.clone()).into_any_element()
+                                    }),
+                            )
+                            .when(!updating, |d| {
+                                d.child(widgets::icon_button(("toast-close", t.id), "x", cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toasts.retain(|t| t.id != id);
+                                    cx.notify();
+                                })))
                             }),
                     )
-                    .child(widgets::icon_button(("toast-close", t.id), "x", cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toasts.retain(|t| t.id != id);
-                        cx.notify();
-                    })))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match &target {
-                            Target::Channel(login) => nav::navigate(cx, NavRequest::Watch(WatchInfo::live(login))),
-                            Target::Link(url) => cx.open_url(url),
-                            Target::Restart(exe) => {
-                                if let Some(exe) = exe {
-                                    cx.set_restart_path(exe.clone());
-                                }
-                                cx.restart();
+                    .children(actions)
+                    .when_some(click_target, |d, target| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            match &target {
+                                Target::Channel(login) => nav::navigate(cx, NavRequest::Watch(WatchInfo::live(login))),
+                                Target::Link(url) => cx.open_url(url),
+                                _ => return,
                             }
-                            Target::Nothing => return,
-                        }
-                        this.toasts.retain(|t| t.id != id);
-                        cx.notify();
-                    }))
+                            this.toasts.retain(|t| t.id != id);
+                            cx.notify();
+                        }))
+                    })
                     .into_any_element()
             })
             .collect();

@@ -113,16 +113,27 @@ impl SettingsPage {
             ));
         }
         let update_note = if crate::updates::installs() {
-            "Asks GitHub for a newer build at launch and every hour, puts it in place and offers a restart into it. Nothing about you is sent"
+            "Checks GitHub for newer versions and prompts you to update and restart in-app. Nothing about you is sent"
         } else {
-            "Asks GitHub for the latest version at launch and twice a day, and says when a new one is out. Nothing about you is sent"
+            "Checks GitHub for newer versions and notifies you when one is out. Nothing about you is sent"
         };
         groups.push(group(
             "Updates",
             vec![r.row(
                 "Check for updates",
                 update_note,
-                toggle("check-updates", s.notifications.check_updates, setter(&app, |s, v: bool| s.notifications.check_updates = v)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(widgets::button("check-updates-now", "Check now", widgets::ButtonStyle::Secondary, |_, _, cx| {
+                        crate::updates::check_now(cx);
+                    }))
+                    .child(toggle(
+                        "check-updates",
+                        s.notifications.check_updates,
+                        setter(&app, |s, v: bool| s.notifications.check_updates = v),
+                    )),
             )],
         ));
         groups

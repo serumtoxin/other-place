@@ -19,8 +19,14 @@ xattr -dr com.apple.quarantine "/Applications/Other Place.app"
 **Run anyway**.
 
 **Linux:** extract and run `other-place/other-place`, or install it with a
-launcher entry (and update it later) with:
+launcher entry and PATH command using:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/serumtoxin/other-place/main/scripts/linux-update.sh | sh
+curl -fsSL https://raw.githubusercontent.com/serumtoxin/other-place/main/install.sh | sh
+```
+
+To uninstall later, run `other-place-uninstall` (or add `--purge` to also remove settings and cache):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/serumtoxin/other-place/main/uninstall.sh | sh
 ```
