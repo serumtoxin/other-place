@@ -299,11 +299,17 @@ impl WatchPage {
         if player.read(cx).info().is_none() {
             return;
         }
-        if let Some(handle) = super::pip::open(player.clone(), super::pip::PipOwner::Watch(cx.entity().downgrade()), window, cx) {
-            self.pip = Some((handle, player));
-            self.sync_players(cx);
-            cx.notify();
-        }
+        let opening = super::pip::open(player.clone(), super::pip::PipOwner::Watch(cx.entity().downgrade()), window, cx);
+        cx.spawn(async move |this, cx| {
+            if let Ok(handle) = opening.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.pip = Some((handle, player));
+                    this.sync_players(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn exit_pip(&mut self, cx: &mut Context<Self>) {
@@ -506,7 +512,8 @@ impl WatchPage {
             }
             _ => {}
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.adding = Some((input, sub, to));
         cx.notify();
     }
@@ -578,7 +585,7 @@ impl WatchPage {
         ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
         self.update_chat(window, cx);
         let fh = player.read(cx).focus_handle(cx);
-        window.focus(&fh);
+        window.focus(&fh, cx);
         self.load_metadata(player, channel, source_live, cx);
         self.tabs_changed(cx);
     }
@@ -1287,7 +1294,7 @@ impl WatchPage {
         picks.truncate(8);
         let floating = self.fullscreen || self.theater;
         let below = to == AddTo::NewTab || floating;
-        let corner = if below { gpui::Corner::TopRight } else { gpui::Corner::BottomRight };
+        let corner = if below { gpui::Anchor::TopRight } else { gpui::Anchor::BottomRight };
         let results = if searching { self.add_search.results().to_vec() } else { Vec::new() };
         let selected = self.add_search.selected();
         let loading = self.add_search.loading();

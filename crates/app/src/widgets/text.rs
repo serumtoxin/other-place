@@ -115,13 +115,6 @@ struct OneLine {
     cut: Rc<Cell<bool>>,
 }
 
-impl IntoElement for OneLine {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for OneLine {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -162,7 +155,7 @@ impl Element for OneLine {
         let full = system.shape_line(self.text.clone(), font_size, &[style.to_run(self.text.len())], None);
         if full.width <= bounds.size.width + px(1.) {
             self.cut.set(false);
-            full.paint(bounds.origin, line_height, window, cx).ok();
+            full.paint(bounds.origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
             return;
         }
         self.cut.set(true);
@@ -172,7 +165,7 @@ impl Element for OneLine {
         let fitting = ends.partition_point(|&end| full.x_for_index(end) <= room);
         let head = self.text[..fitting.checked_sub(1).map_or(0, |i| ends[i])].trim_end();
         let shown: SharedString = format!("{head}…").into();
-        system.shape_line(shown.clone(), font_size, &[style.to_run(shown.len())], None).paint(bounds.origin, line_height, window, cx).ok();
+        system.shape_line(shown.clone(), font_size, &[style.to_run(shown.len())], None).paint(bounds.origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
     }
 }
 
@@ -183,13 +176,6 @@ pub fn wrapped(text: impl Into<SharedString>, cap: Pixels) -> impl IntoElement {
 struct Wrapped {
     text: SharedString,
     cap: Pixels,
-}
-
-impl IntoElement for Wrapped {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Wrapped {

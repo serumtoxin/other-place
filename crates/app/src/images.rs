@@ -226,7 +226,7 @@ impl ImageCache for ImageStore {
         let store = store()?;
         cx.spawn(async move |cx| {
             let (result, raw) = task.await;
-            store.update(cx, |s, cx| s.finish(key, result, raw, cx)).ok();
+            store.update(cx, |s, cx| s.finish(key, result, raw, cx));
         })
         .detach();
         None

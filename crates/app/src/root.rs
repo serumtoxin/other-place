@@ -21,16 +21,16 @@ actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, Close
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-[", GoBack, None),
+        crate::key_binding("secondary-[", GoBack, None, cx),
         KeyBinding::new("alt-left", GoBack, Some("Root")),
-        KeyBinding::new("secondary-q", Quit, None),
+        crate::key_binding("secondary-q", Quit, None, cx),
         KeyBinding::new("ctrl-tab", NextChatTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevChatTab, None),
         KeyBinding::new("ctrl-f", SearchChat, None),
         KeyBinding::new("cmd-f", SearchChat, None),
         KeyBinding::new("escape", CloseSettings, Some("Root")),
-        KeyBinding::new("secondary-,", crate::root::OpenSettings, None),
-        KeyBinding::new("secondary-k", TogglePalette, None),
+        crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
+        crate::key_binding("secondary-k", TogglePalette, None, cx),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -172,7 +172,7 @@ impl Root {
         .detach();
         let palette = cx.new(|cx| crate::palette::Palette::new(window, cx));
         cx.subscribe_in(&palette, window, |this: &mut Root, _, _: &crate::palette::PaletteEvent, window, cx| {
-            window.focus(&this.focus);
+            window.focus(&this.focus, cx);
             cx.notify();
         })
         .detach();
@@ -480,12 +480,12 @@ impl Render for Root {
             Route::Watch => self.watch.clone().into(),
         };
         let content = if self.route == Route::Watch || self.route == Route::Tv {
-            content
+            content.into_any_element()
         } else {
-            content.cached(StyleRefinement::default().size_full())
+            content.cached(StyleRefinement::default().size_full()).into_any_element()
         };
         if window.focused(cx).is_none() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         let layout = AppState::global(cx).read(cx).settings.layout.clone();
         let saved_chat_width = AppState::global(cx).read(cx).settings.chat.width.clamp(CHAT_MIN, 900.0);

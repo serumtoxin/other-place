@@ -71,7 +71,7 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut told: Option<String> = None;
         loop {
-            let on = cx.update(|cx| AppState::global(cx).read(cx).settings.notifications.check_updates).unwrap_or(false);
+            let on = cx.update(|cx| AppState::global(cx).read(cx).settings.notifications.check_updates);
             if on {
                 match build() {
                     Some(mine) => check_build(mine, exe.as_deref(), &mut told, cx).await,

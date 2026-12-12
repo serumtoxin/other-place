@@ -351,13 +351,6 @@ pub fn video_layer(child: impl gpui::IntoElement) -> VideoLayer {
 
 pub struct VideoLayer(gpui::AnyElement);
 
-impl gpui::IntoElement for VideoLayer {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for VideoLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();

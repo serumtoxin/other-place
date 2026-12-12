@@ -38,7 +38,12 @@ pub struct PipView {
     aspect: Option<(u32, u32)>,
 }
 
-pub fn open(player: Entity<PlayerView>, owner: PipOwner, main: &Window, cx: &mut App) -> Option<WindowHandle<PipView>> {
+pub fn open(
+    player: Entity<PlayerView>,
+    owner: PipOwner,
+    main: &Window,
+    cx: &mut App,
+) -> gpui::Task<anyhow::Result<WindowHandle<PipView>>> {
     let display = main.display(cx);
     let area = display.as_ref().map(|d| d.bounds()).unwrap_or(Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.))));
     let sz = size(px(480.), px(270.));
@@ -64,7 +69,6 @@ pub fn open(player: Entity<PlayerView>, owner: PipOwner, main: &Window, cx: &mut
         });
         cx.new(|_| PipView { player, owner, aspect: None })
     })
-    .ok()
 }
 
 impl Render for PipView {

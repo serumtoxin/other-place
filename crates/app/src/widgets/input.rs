@@ -54,10 +54,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-right", WordRight, ctx),
         KeyBinding::new("shift-left", SelectLeft, ctx),
         KeyBinding::new("shift-right", SelectRight, ctx),
-        KeyBinding::new("secondary-a", SelectAll, ctx),
-        KeyBinding::new("secondary-v", Paste, ctx),
-        KeyBinding::new("secondary-c", Copy, ctx),
-        KeyBinding::new("secondary-x", Cut, ctx),
+        crate::key_binding("secondary-a", SelectAll, ctx, cx),
+        crate::key_binding("secondary-v", Paste, ctx, cx),
+        crate::key_binding("secondary-c", Copy, ctx, cx),
+        crate::key_binding("secondary-x", Cut, ctx, cx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
         KeyBinding::new("cmd-left", Home, ctx),
@@ -239,7 +239,7 @@ impl TextInput {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = true;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), cx);
         } else if crate::clicks::left_count() >= 2 {
@@ -537,14 +537,6 @@ struct PrepaintState {
     scroll_x: Pixels,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -682,7 +674,7 @@ impl Element for TextElement {
             if let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection)
             }
-            line.paint(point(bounds.origin.x - scroll_x, bounds.origin.y), window.line_height(), window, cx)
+            line.paint(point(bounds.origin.x - scroll_x, bounds.origin.y), window.line_height(), gpui::TextAlign::Left, None, window, cx)
                 .ok();
             if focus_handle.is_focused(window) {
                 if let Some(cursor) = prepaint.cursor.take() {

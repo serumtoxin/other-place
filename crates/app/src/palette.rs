@@ -69,7 +69,8 @@ impl Palette {
         self.selected = 0;
         self.roll = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as usize;
         self.input.update(cx, |i, cx| i.set_text("", cx));
-        window.focus(&self.input.focus_handle(cx));
+        let fh = self.input.focus_handle(cx);
+        window.focus(&fh, cx);
         cx.notify();
     }
 

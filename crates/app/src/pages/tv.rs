@@ -136,7 +136,8 @@ impl TvPage {
         if self._player_sub.is_none() {
             self._player_sub = Some(cx.subscribe_in(&self.player, window, |this, _, ev: &PlayerEvent, window, cx| this.on_player_event(ev, window, cx)));
         }
-        window.focus(&self.player.focus_handle(cx));
+        let fh = self.player.focus_handle(cx);
+        window.focus(&fh, cx);
         if self.pip.is_some() {
             self.exit_pip(cx);
             return;
@@ -260,11 +261,19 @@ impl TvPage {
             self.toggle_theater(window, cx);
         }
         self.player.update(cx, |p, _| p.in_pip = true);
-        if let Some(handle) = super::pip::open(self.player.clone(), PipOwner::Tv(cx.entity().downgrade()), window, cx) {
-            self.pip = Some(handle);
-        } else {
-            self.player.update(cx, |p, _| p.in_pip = false);
-        }
+        let opening = super::pip::open(self.player.clone(), PipOwner::Tv(cx.entity().downgrade()), window, cx);
+        cx.spawn(async move |this, cx| {
+            let result = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(handle) = result {
+                    this.pip = Some(handle);
+                } else {
+                    this.player.update(cx, |p, _| p.in_pip = false);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -342,7 +351,8 @@ impl TvPage {
         }
         if let Some((input, _)) = &self.cat_input {
             input.update(cx, |i, cx| i.set_text("", cx));
-            window.focus(&input.focus_handle(cx));
+            let fh = input.focus_handle(cx);
+            window.focus(&fh, cx);
         }
         self.cat_results.clear();
         self.cat_searching = false;
@@ -353,7 +363,7 @@ impl TvPage {
     fn close_category_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cat_open = false;
         self.cat_search = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -977,7 +987,7 @@ impl TvPage {
             .absolute()
             .top_0()
             .left_0()
-            .child(deferred(anchored().anchor(gpui::Corner::BottomLeft).snap_to_window_with_margin(px(8.)).child(div().mb_1p5().child(menu))).with_priority(1))
+            .child(deferred(anchored().anchor(gpui::Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(div().mb_1p5().child(menu))).with_priority(1))
             .into_any_element()
     }
 
@@ -1148,7 +1158,7 @@ impl TvPage {
                 .items_center()
                 .gap_1()
                 .min_w_0()
-                .flex_shrink()
+                .flex_shrink_1()
                 .child(mono(10.5).flex_none().text_color(theme::text_dim()).child("in"))
                 .child(div().relative().min_w_0().child(trigger).children(popup))
 

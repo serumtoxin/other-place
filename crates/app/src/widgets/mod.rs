@@ -8,7 +8,7 @@ pub use text::{NAME_MAX, display_name, fit_name, fit_name_quiet, fit_quiet, fit_
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Bounds, ClickEvent, Corner, Div, ElementId, FontWeight, Hsla, IntoElement,
+    Anchor, AnyView, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
     RenderOnce, SharedString, Stateful, Styled, Svg, Window, anchored, canvas, deferred, div,
     point, prelude::*, px, quad, size, svg,
@@ -208,7 +208,7 @@ pub fn backdrop() -> impl IntoElement {
             let small = Bounds::new(field.origin, size(field.size.width / k, field.size.height / k));
             let o = field.origin.scale(sf);
             let up = gpui::TransformationMatrix::unit().translate(o).scale(size(k, k)).translate(field.origin.scale(-sf));
-            window.paint_svg(small, "ax/art/topo.svg".into(), up, dot.opacity(if theme::is_light() { 0.16 } else { 0.11 }), cx).ok();
+            window.paint_svg(small, "ax/art/topo.svg".into(), None, up, dot.opacity(if theme::is_light() { 0.16 } else { 0.11 }), cx).ok();
             let unit = side / 118.;
             let r = 8.8 * unit;
             let dot_at = at(w - side * 0.62 + (89.2 + 6.) * unit - r, h - side * 0.66 + (56.9 - 0.3) * unit - r, r * 2., r * 2.);
@@ -692,11 +692,11 @@ impl RenderOnce for Select {
                     }));
                 let anchor = anchored()
                     .anchor(if compact {
-                        Corner::BottomRight
+                        Anchor::BottomRight
                     } else if upwards {
-                        Corner::BottomLeft
+                        Anchor::BottomLeft
                     } else {
-                        Corner::TopLeft
+                        Anchor::TopLeft
                     })
                     .snap_to_window_with_margin(px(8.));
                 let popup = deferred(if upwards {

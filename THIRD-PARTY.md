@@ -5,60 +5,32 @@ from other projects and stay under their own licenses.
 
 ## Code in this repository
 
-### gpui (Apache-2.0)
+### gpui and its platform/renderer crates (Apache-2.0)
 
-`vendor/gpui` is gpui 0.2.2 from Zed Industries, under the Apache License 2.0
-(`vendor/gpui/LICENSE-APACHE`). It has been changed; each change is marked
-with a comment containing "Other Place":
+The `vendor/gpui*` directories are version 0.3.0 of GPUI and its split
+platform/renderer crates from Zed Industries, under the Apache License 2.0
+(`vendor/gpui/LICENSE-APACHE`). Local changes are marked with a comment
+containing "Other Place":
 
-- `src/platform/mac/metal_atlas.rs`, `src/platform/blade/blade_atlas.rs`,
-  `src/platform/windows/directx_atlas.rs`: pictures give their graphics
-  memory back.
-- `src/platform/blade/blade_renderer.rs`: path textures are only made when a
-  frame has paths.
-- `src/text_system/line.rs`: shaped lines keep 2 decoration runs inline
-  instead of 32.
-- `src/elements/div.rs`: hover/active/focus styles that only set a text
-  color keep the element's font and size.
-- `src/platform/mac/window.rs`: a freeze when the window changes focus.
-- `src/platform/linux/wayland/window.rs`: the window stays client-decorated
-  when the compositor has no xdg-decoration (GNOME).
-- `src/platform/windows/directx_renderer.rs`, `shaders.hlsl`, `window.rs`,
-  `src/scene.rs`, `src/window.rs`, `build.rs`: video decoded by Media
-  Foundation is drawn straight from shared NV12 textures (Windows).
-- `src/platform/blade/blade_video.rs`, `blade_renderer.rs`, `shaders.wgsl`,
-  `blade.rs`, `src/platform/linux/wayland/window.rs`,
-  `src/platform/linux/x11/window.rs`, `src/scene.rs`, `src/window.rs`,
-  `src/platform.rs`: video decoded by VA-API is drawn straight from the
-  decoder's dmabufs (Linux).
+- `vendor/gpui`:
+  - `src/text_system/line.rs`, `src/text_system.rs`: `ShapedLine` keeps 2
+    decoration runs inline instead of 32.
+  - `src/app.rs`: exposes `App::hide_cursor_until_mouse_moves` so the video
+    player can hide the pointer while its controls fade out.
+  - `src/scene.rs`, `src/window.rs`, `src/platform.rs`: adds `SharedNv12Texture`
+    (Windows) and `DmabufNv12` (Linux) `PaintSurface` payloads, `paint_surface`
+    entrypoints, and `gpu_frame_device` / `gpu_frames_failed` hooks.
+- `vendor/gpui_renderer_d3d11` and `vendor/gpui_platform_windows`:
+  - `directx_renderer.rs`, `shaders.hlsl`, `build.rs`, `window.rs`,
+    `graphics.rs`: video decoded by Media Foundation is drawn straight from
+    shared NV12 textures (Windows).
+- `vendor/gpui_renderer_wgpu` and `vendor/gpui_platform_linux`:
+  - `wgpu_video.rs`, `wgpu_renderer.rs`, `shaders.wgsl`, `gpui_renderer_wgpu.rs`,
+    `Cargo.toml`, `wayland/window.rs`, `x11/window.rs`: video decoded by VA-API
+    is drawn straight from the decoder's dmabufs via wgpu's Vulkan HAL (Linux).
 
 `crates/app/src/widgets/input.rs` is adapted from gpui's `input` example and
 is under the same license.
-
-### taffy (MIT)
-
-`vendor/taffy` is taffy 0.9.0 from the DioxusLabs contributors (gpui's layout
-engine), under the MIT License (`vendor/taffy/LICENSE.md`; it began as a fork
-of Visly's `stretch`). It has been changed; the change is marked with a
-comment containing "Other Place":
-
-- `src/tree/cache.rs`: layout results are only reused for exactly the size
-  they were computed for.
-
-### blade-graphics (MIT)
-
-`vendor/blade-graphics` is blade-graphics 0.7.1 by Dzmitry Malyshau (gpui's
-Vulkan renderer on Linux), under the MIT License
-(`vendor/blade-graphics/LICENSE`). It has been changed; each change is marked
-with a comment containing "Other Place":
-
-- `src/vulkan/dmabuf.rs`, `src/vulkan/init.rs`, `src/vulkan/mod.rs`: textures
-  made from dmabufs with an explicit DRM format modifier, and the device's
-  DRM render node.
-- `src/vulkan/init.rs`: allocations of a megabyte or more get memory of
-  their own, sized exactly (instead of gpu-alloc's prototyping config).
-- `src/lib.rs`: warnings newer compilers give about the upstream code are
-  silenced.
 
 ### DejaVu Sans Mono (Bitstream Vera licence)
 

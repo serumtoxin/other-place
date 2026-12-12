@@ -1,8 +1,14 @@
+#![cfg_attr(target_family = "wasm", no_main)]
+
+#[path = "example_support/fonts.rs"]
+mod example_support;
+
 use gpui::{
-    App, Application, Bounds, Context, DisplayId, Hsla, Pixels, SharedString, Size, Window,
+    App, Bounds, Context, DisplayId, Hsla, Pixels, SharedString, Size, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*,
     px, rgb,
 };
+use gpui_platform::application;
 
 struct WindowContent {
     text: SharedString,
@@ -67,8 +73,11 @@ fn build_window_options(display_id: DisplayId, bounds: Bounds<Pixels>) -> Window
     }
 }
 
-fn main() {
-    Application::new().run(|cx: &mut App| {
+fn run_example() {
+    application().run(|cx: &mut App| {
+        if !example_support::load_fonts(cx) {
+            return;
+        }
         // Create several new windows, positioned in the top right corner of each screen
         let size = Size {
             width: px(350.),
@@ -77,19 +86,20 @@ fn main() {
         let margin_offset = px(150.);
 
         for screen in cx.displays() {
+            let screen_id = screen.id();
             let bounds = Bounds {
-                origin: point(margin_offset, margin_offset),
+                origin: screen.bounds().origin + point(margin_offset, margin_offset),
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Top Left {:?}", screen.id()).into(),
+                    text: format!("Top Left {:?}", screen_id).into(),
                     bg: gpui::red(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: screen.bounds().top_right()
@@ -97,14 +107,14 @@ fn main() {
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Top Right {:?}", screen.id()).into(),
+                    text: format!("Top Right {:?}", screen_id).into(),
                     bg: gpui::red(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: screen.bounds().bottom_left()
@@ -112,14 +122,14 @@ fn main() {
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Bottom Left {:?}", screen.id()).into(),
+                    text: format!("Bottom Left {:?}", screen_id).into(),
                     bg: gpui::blue(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: screen.bounds().bottom_right()
@@ -127,42 +137,48 @@ fn main() {
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Bottom Right {:?}", screen.id()).into(),
+                    text: format!("Bottom Right {:?}", screen_id).into(),
                     bg: gpui::blue(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
-                origin: point(screen.bounds().center().x - size.center().x, margin_offset),
+                origin: point(
+                    screen.bounds().center().x - size.center().x,
+                    screen.bounds().top() + margin_offset,
+                ),
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Top Center {:?}", screen.id()).into(),
+                    text: format!("Top Center {:?}", screen_id).into(),
                     bg: gpui::black(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
-                origin: point(margin_offset, screen.bounds().center().y - size.center().y),
+                origin: point(
+                    screen.bounds().left() + margin_offset,
+                    screen.bounds().center().y - size.center().y,
+                ),
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Left Center {:?}", screen.id()).into(),
+                    text: format!("Left Center {:?}", screen_id).into(),
                     bg: gpui::black(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: point(
@@ -172,48 +188,60 @@ fn main() {
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Center {:?}", screen.id()).into(),
+                    text: format!("Center {:?}", screen_id).into(),
                     bg: gpui::black(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: point(
-                    screen.bounds().size.width - size.width - margin_offset,
+                    screen.bounds().right() - size.width - margin_offset,
                     screen.bounds().center().y - size.center().y,
                 ),
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Right Center {:?}", screen.id()).into(),
+                    text: format!("Right Center {:?}", screen_id).into(),
                     bg: gpui::black(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
 
             let bounds = Bounds {
                 origin: point(
                     screen.bounds().center().x - size.center().x,
-                    screen.bounds().size.height - size.height - margin_offset,
+                    screen.bounds().bottom() - size.height - margin_offset,
                 ),
                 size,
             };
 
-            cx.open_window(build_window_options(screen.id(), bounds), |_, cx| {
+            cx.open_window(build_window_options(screen.id(), bounds), move |_, cx| {
                 cx.new(|_| WindowContent {
-                    text: format!("Bottom Center {:?}", screen.id()).into(),
+                    text: format!("Bottom Center {:?}", screen_id).into(),
                     bg: gpui::black(),
                     bounds,
                 })
             })
-            .unwrap();
+            .detach_and_log_err(cx);
         }
     });
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn main() {
+    run_example();
+}
+
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    gpui_platform::web_init();
+    run_example();
 }

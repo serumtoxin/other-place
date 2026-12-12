@@ -340,7 +340,8 @@ impl TopBar {
                     .tooltip(|_, cx| Tooltip::view("Search channels", cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.search_open = true;
-                        window.focus(&this.search.focus_handle(cx));
+                        let fh = this.search.focus_handle(cx);
+                        window.focus(&fh, cx);
                         cx.notify();
                     }))
                     .into_any_element(),

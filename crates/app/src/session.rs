@@ -17,6 +17,8 @@ use crate::{app_icon, images};
 #[derive(Default)]
 struct Session {
     main: Option<WindowHandle<Root>>,
+    opening: bool,
+    pending_nav: Option<NavRequest>,
     started: bool,
     in_menu_bar: bool,
 }
@@ -51,8 +53,7 @@ pub fn init(cx: &mut App) {
                 Command::MenuBar(MenuBarCommand::Open) => open(cx),
                 Command::MenuBar(MenuBarCommand::Quit) => cx.quit(),
                 Command::Watch(login) => {
-                    open(cx);
-                    nav::navigate(cx, NavRequest::Watch(WatchInfo::live(&login)));
+                    open_with(cx, Some(NavRequest::Watch(WatchInfo::live(&login))));
                 }
             });
         }
@@ -61,7 +62,7 @@ pub fn init(cx: &mut App) {
 
     sync_menu_bar(cx);
     cx.observe(&AppState::global(cx), |_, cx| sync_menu_bar(cx)).detach();
-    cx.on_window_closed(|cx| {
+    cx.on_window_closed(|cx, _| {
         if !cx.windows().is_empty() {
             return;
         }
@@ -93,11 +94,24 @@ fn sync_menu_bar(cx: &mut App) {
 }
 
 pub fn open(cx: &mut App) {
+    open_with(cx, None);
+}
+
+fn open_with(cx: &mut App, nav_req: Option<NavRequest>) {
     let main = cx.global::<Session>().main;
     if let Some(main) = main
         && main.update(cx, |_, window, _| window.activate_window()).is_ok()
     {
         cx.activate(true);
+        if let Some(req) = nav_req {
+            nav::navigate(cx, req);
+        }
+        return;
+    }
+    if cx.global::<Session>().opening {
+        if let Some(req) = nav_req {
+            cx.global_mut::<Session>().pending_nav = Some(req);
+        }
         return;
     }
     if !cx.global::<Session>().started {
@@ -107,30 +121,56 @@ pub fn open(cx: &mut App) {
         AppState::global(cx).update(cx, |s, cx| s.set_background(false, cx));
         cx.global_mut::<Session>().started = true;
     }
+    {
+        let session = cx.global_mut::<Session>();
+        session.opening = true;
+        if let Some(req) = nav_req {
+            session.pending_nav = Some(req);
+        }
+    }
     mac::set_dock_shown(true);
     let bounds = Bounds::centered(None, size(px(1440.), px(880.)), cx);
-    let window = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Other Place".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(gpui::point(px(14.), px(17.))),
-                }),
-                window_min_size: Some(size(px(800.), px(500.))),
-                app_id: Some("dev.otherplace.OtherPlace".into()),
-                ..Default::default()
-            },
-            |window, cx| {
-                window.set_window_title("Other Place");
-                mac::manual_window_drag(window);
-                cx.new(|cx| Root::new(window, cx))
-            },
-        )
-        .expect("failed to open window");
-    cx.global_mut::<Session>().main = Some(window);
-    cx.activate(true);
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Other Place".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(px(14.), px(17.))),
+            }),
+            window_min_size: Some(size(px(800.), px(500.))),
+            app_id: Some("dev.otherplace.OtherPlace".into()),
+            ..Default::default()
+        },
+        |window, cx| {
+            window.set_window_title("Other Place");
+            mac::manual_window_drag(window);
+            cx.new(|cx| Root::new(window, cx))
+        },
+    );
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| {
+            let pending = {
+                let session = cx.global_mut::<Session>();
+                session.opening = false;
+                session.pending_nav.take()
+            };
+            match result {
+                Ok(window) => {
+                    cx.global_mut::<Session>().main = Some(window);
+                    cx.activate(true);
+                    if let Some(req) = pending {
+                        nav::navigate(cx, req);
+                    }
+                }
+                Err(error) => {
+                    log::error!("failed to open window: {error:#}");
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 fn to_menu_bar(cx: &mut App) {

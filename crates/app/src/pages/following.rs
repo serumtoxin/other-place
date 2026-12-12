@@ -94,7 +94,8 @@ impl FollowingPage {
                 cx.notify();
             }
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.renaming = Some((id, input, sub));
         cx.notify();
     }

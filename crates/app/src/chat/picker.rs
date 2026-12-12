@@ -265,7 +265,7 @@ impl Render for EmotePicker {
                 })
                 .collect()
         })
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px(300.));
 
         let tab = self.tab;

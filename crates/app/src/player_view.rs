@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, ContentMask, Context, Corners, Element, ElementId,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Corners, Element, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, InteractiveElement,
     IntoElement, KeyBinding, LayoutId, MouseButton, ParentElement, Pixels, Render, RenderImage,
     SharedString, StatefulInteractiveElement, Style, Styled, Task, WeakEntity, Window, actions,
@@ -89,7 +89,7 @@ pub enum PlayerEvent {
 enum FrameImage {
     Atlas { image: Arc<RenderImage>, buffer: (u32, u32) },
     #[cfg(target_os = "macos")]
-    Surface(core_video::pixel_buffer::CVPixelBuffer),
+    Surface(objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>),
     #[cfg(target_os = "windows")]
     D3d11(gpui::SharedNv12Texture),
     #[cfg(target_os = "linux")]
@@ -110,6 +110,8 @@ pub struct PlayerView {
     pub overlay_chat: Option<bool>,
     console_overlay: bool,
     controls_hovered: bool,
+    screen_hovered: bool,
+    cursor_hidden: bool,
     player: Arc<Player>,
     info: Option<WatchInfo>,
     frame: Option<CurrentFrame>,
@@ -161,6 +163,8 @@ impl PlayerView {
             overlay_chat: None,
             console_overlay: false,
             controls_hovered: false,
+            screen_hovered: false,
+            cursor_hidden: false,
             player,
             info: None,
             frame: None,
@@ -432,7 +436,16 @@ impl PlayerView {
                     }
                 }
                 #[cfg(target_os = "macos")]
-                player::FrameData::Surface(pb) => FrameImage::Surface(pb.0),
+                player::FrameData::Surface(pb) => {
+                    use core_foundation::base::TCFType;
+                    let raw = pb.0.as_concrete_TypeRef();
+                    let ptr = std::ptr::NonNull::new(raw.cast::<objc2_core_video::CVPixelBuffer>())
+                        .expect("valid CVPixelBuffer");
+                    // SAFETY: `pb.0` owns one +1 CoreFoundation retain; forgetting it
+                    // transfers ownership directly to `CFRetained`.
+                    std::mem::forget(pb);
+                    FrameImage::Surface(unsafe { objc2_core_foundation::CFRetained::from_raw(ptr) })
+                }
                 #[cfg(target_os = "windows")]
                 player::FrameData::Surface(frame) => FrameImage::D3d11(gpui::SharedNv12Texture {
                     id: frame.id(),
@@ -675,6 +688,14 @@ impl Render for PlayerView {
 
         let docked = self.console && !self.console_overlay;
         let floating = self.console && self.console_overlay;
+        if self.screen_hovered && !show_controls && !docked && window.is_window_active() {
+            if !self.cursor_hidden {
+                self.cursor_hidden = true;
+                cx.hide_cursor_until_mouse_moves();
+            }
+        } else {
+            self.cursor_hidden = false;
+        }
         let screen = theme::on_video(|| div()
             .id("screen")
             .relative()
@@ -682,8 +703,14 @@ impl Render for PlayerView {
             .min_h_0()
             .bg(gpui::black())
             .overflow_hidden()
-            .when(!show_controls && !docked, |d| d.cursor(gpui::CursorStyle::None))
+            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                this.screen_hovered = *hovered;
+                if !hovered {
+                    this.cursor_hidden = false;
+                }
+            }))
             .on_mouse_move(cx.listener(|this, _, _, cx| {
+                this.cursor_hidden = false;
                 if this.last_activity.elapsed() > Duration::from_millis(200) {
                     this.poke(cx);
                 }
@@ -694,8 +721,8 @@ impl Render for PlayerView {
                     .absolute()
                     .inset_0()
                     .child(video)
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _cx| {
-                        window.focus(&this.focus);
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus, cx);
                         this.video_double = crate::clicks::double_on("video");
                     }))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -917,7 +944,8 @@ impl ConsoleView {
             }
             _ => {}
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.bookmarking = Some((input, time, sub));
         cx.notify();
     }
@@ -947,7 +975,7 @@ impl ConsoleView {
         let time = *time;
         Some(
             gpui::deferred(
-                gpui::anchored().anchor(gpui::Corner::BottomRight).snap_to_window_with_margin(px(8.)).child(
+                gpui::anchored().anchor(gpui::Anchor::BottomRight).snap_to_window_with_margin(px(8.)).child(
                     div()
                         .id("bookmark-popover")
                         .occlude()
@@ -1222,13 +1250,6 @@ struct VideoSurface {
     bars: gpui::Hsla,
 }
 
-impl IntoElement for VideoSurface {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for VideoSurface {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1291,9 +1312,7 @@ impl Element for VideoSurface {
         match image {
             FrameImage::Atlas { image, buffer: (bw, bh) } => {
                 let full = Bounds::new(origin, size(px(w * bw as f32 / vw as f32), px(h * bh as f32 / vh as f32)));
-                window.with_content_mask(Some(ContentMask { bounds: visible }), |window| {
-                    window.paint_image(full, Corners::default(), image, 0, false).ok();
-                });
+                window.paint_image(visible, full, Corners::default(), image, 0, false).ok();
             }
             #[cfg(target_os = "macos")]
             FrameImage::Surface(pb) => window.paint_surface(visible, pb),

@@ -36,10 +36,11 @@ opt-level = 3
 [profile.release]
 debug = "line-tables-only"
 
-# gpui 0.2.2, taffy 0.9.0 (gpui's layout engine) and blade-graphics 0.7.1
-# (gpui's Vulkan renderer on Linux) with local changes, each marked
-# "Other Place" (listed in THIRD-PARTY.md).
+# gpui 0.3.0 and its Windows/Linux renderer & platform crates with local
+# changes, each marked "Other Place" (listed in THIRD-PARTY.md).
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
-taffy = { path = "vendor/taffy" }
-blade-graphics = { path = "vendor/blade-graphics" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

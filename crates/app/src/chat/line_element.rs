@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Corners, CursorStyle, DispatchPhase, Element, ElementId, Font, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, IntoElement, LayoutId,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
     SharedUri, Size, Style, TextRun, Window, point, px, quad, size,
 };
@@ -576,13 +576,6 @@ impl MessageElement {
     }
 }
 
-impl IntoElement for MessageElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 pub struct Prepaint {
     layout: Rc<LineLayout>,
     hitbox: Hitbox,
@@ -719,7 +712,7 @@ impl Element for MessageElement {
                     window.paint_quad(quad(b, px(4.), gpui::transparent_black(), px(1.), *c, Default::default()));
                 }
                 ItemKind::Text { line, .. } => {
-                    line.paint(b.origin, line_h, window, cx).ok();
+                    line.paint(b.origin, line_h, gpui::TextAlign::Left, None, window, cx).ok();
                 }
                 ItemKind::Image { url, overlays, bg, .. } => {
                     if let Some(bg) = bg {
@@ -739,7 +732,7 @@ impl Element for MessageElement {
                             let ow = b.size.height * (sz.width.0 as f32 / sz.height.0.max(1) as f32);
                             Bounds::new(point(b.center().x - ow / 2., b.origin.y), size(ow, b.size.height))
                         };
-                        window.paint_image(dest, Corners::default(), img, frame, false).ok();
+                        window.paint_image(dest, dest, Corners::default(), img, frame, false).ok();
                     }
                 }
             }
@@ -956,14 +949,6 @@ impl AnimatedImage {
     }
 }
 
-impl IntoElement for AnimatedImage {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for AnimatedImage {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1014,7 +999,7 @@ impl Element for AnimatedImage {
         let scale = ((bounds.size.width / px(1.)) / iw).min((bounds.size.height / px(1.)) / ih);
         let dest = size(px(iw * scale), px(ih * scale));
         let dest = Bounds::new(point(bounds.center().x - dest.width / 2., bounds.center().y - dest.height / 2.), dest);
-        window.paint_image(dest, Corners::default(), img, frame, false).ok();
+        window.paint_image(dest, dest, Corners::default(), img, frame, false).ok();
         if let Some(wait) = wait {
             if !self.tick.get() {
                 self.tick.set(true);

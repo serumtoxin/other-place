@@ -356,7 +356,8 @@ impl ChatDock {
                 _ => {}
             }));
         }
-        window.focus(&channels.focus_handle(cx));
+        let fh = channels.focus_handle(cx);
+        window.focus(&fh, cx);
         self.editing = Some(Editing { tab_id: tab.id, position, channels, name, invalid: false, _subs: subs });
         cx.notify();
     }
@@ -459,7 +460,8 @@ impl ChatDock {
                 cx.notify();
             }
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.renaming = Some((ix, input, sub));
         cx.notify();
     }
@@ -510,7 +512,8 @@ impl ChatDock {
             }
             _ => {}
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.adding = Some((input, sub));
         cx.notify();
     }
@@ -746,7 +749,8 @@ impl ChatDock {
             } else {
                 this.add_search.clear();
                 input.update(cx, |input, cx| input.set_text(format!("{spec}, "), cx));
-                window.focus(&input.focus_handle(cx));
+                let fh = input.focus_handle(cx);
+                window.focus(&fh, cx);
             }
             cx.notify();
         });

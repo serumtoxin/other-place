@@ -33,7 +33,7 @@ mod themes;
 mod userdata;
 mod widgets;
 
-use gpui::{App, Application};
+use gpui::App;
 
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -47,7 +47,9 @@ fn main() {
     logging::init();
     runtime::rt();
 
-    let app = Application::new().with_assets(assets::Assets).with_http_client(http::ReqwestClient::new());
+    let app = gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_http_client(http::ReqwestClient::new());
     app.on_reopen(|_| session::command(mac::MenuBarCommand::Open));
     app.run(|cx: &mut App| {
         themes::register_fonts(cx);
@@ -71,4 +73,16 @@ fn main() {
         session::init(cx);
         session::open(cx);
     });
+}
+
+/// Builds a `KeyBinding` that resolves `secondary-` for the host OS (`cmd` on
+/// macOS, `ctrl` elsewhere) using `KeyBinding::load`.
+pub fn key_binding<A: gpui::Action>(
+    keystrokes: &str,
+    action: A,
+    context: Option<&str>,
+    cx: &App,
+) -> gpui::KeyBinding {
+    let predicate = context.map(|ctx| gpui::KeyBindingContextPredicate::parse(ctx).unwrap().into());
+    gpui::KeyBinding::load(keystrokes, Box::new(action), predicate, false, None, cx).unwrap()
 }

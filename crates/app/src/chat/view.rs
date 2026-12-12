@@ -80,7 +80,7 @@ struct Replay {
 }
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new("secondary-c", input::Copy, Some("ChatView"))]);
+    cx.bind_keys([crate::key_binding("secondary-c", input::Copy, Some("ChatView"), cx)]);
 }
 
 struct Pin {
@@ -1109,7 +1109,8 @@ impl ChatView {
             i.replace_range(cur..cur, &t, cx);
         });
         self.completion = None;
-        window.focus(&self.input.focus_handle(cx));
+        let fh = self.input.focus_handle(cx);
+        window.focus(&fh, cx);
     }
 
     fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1127,7 +1128,7 @@ impl ChatView {
             }
         }));
         let fh = picker.read(cx).focus_handle(cx);
-        window.focus(&fh);
+        window.focus(&fh, cx);
         self.picker = Some(picker);
         cx.notify();
     }
@@ -1356,7 +1357,7 @@ impl ChatView {
             return None;
         }
         let vh = self.list.viewport_bounds().size.height;
-        let max = self.list.max_offset_for_scrollbar().height;
+        let max = self.list.max_offset_for_scrollbar().y;
         if max <= px(1.) || vh <= px(1.) {
             return None;
         }
@@ -1364,7 +1365,7 @@ impl ChatView {
         let recent = self.scroll_seen.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1200));
         let shown = recent || self.bar_hover || self.bar_drag.is_some();
         let thumb_h = (vh * (vh / (vh + max))).max(px(28.));
-        let y = (top / max).clamp(0., 1.) * (vh - thumb_h);
+        let y = (vh - thumb_h) * (top / max).clamp(0., 1.);
         Some(
             div()
                 .id("chat-scrollbar")
@@ -1402,7 +1403,7 @@ impl ChatView {
     fn drag_scrollbar(&mut self, mouse_y: gpui::Pixels, cx: &mut Context<Self>) {
         let Some((start_y, start_top)) = self.bar_drag else { return };
         let vh = self.list.viewport_bounds().size.height;
-        let max = self.list.max_offset_for_scrollbar().height;
+        let max = self.list.max_offset_for_scrollbar().y;
         let thumb_h = (vh * (vh / (vh + max))).max(px(28.));
         let track = (vh - thumb_h).max(px(1.));
         let new_top = (start_top + (mouse_y - start_y) * (max / track)).max(px(0.)).min(max);
@@ -1413,7 +1414,8 @@ impl ChatView {
 
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = &self.search {
-            window.focus(&s.input.focus_handle(cx));
+            let fh = s.input.focus_handle(cx);
+            window.focus(&fh, cx);
             return;
         }
         let input = cx.new(|cx| TextInput::new("Search messages or users", cx));
@@ -1422,14 +1424,16 @@ impl ChatView {
             InputEvent::Escape => this.close_search(window, cx),
             _ => {}
         });
-        window.focus(&input.focus_handle(cx));
+        let fh = input.focus_handle(cx);
+        window.focus(&fh, cx);
         self.search = Some(Search { input, hits: Vec::new(), list: ListState::new(0, ListAlignment::Bottom, px(400.)), _sub: sub });
         cx.notify();
     }
 
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search = None;
-        window.focus(&self.input.focus_handle(cx));
+        let fh = self.input.focus_handle(cx);
+        window.focus(&fh, cx);
         cx.notify();
     }
 
@@ -1465,7 +1469,8 @@ impl ChatView {
             name: line.msg.display_name.clone(),
             body: line.msg.text.clone(),
         });
-        window.focus(&self.input.focus_handle(cx));
+        let fh = self.input.focus_handle(cx);
+        window.focus(&fh, cx);
         cx.notify();
     }
 
@@ -1649,7 +1654,7 @@ impl ChatView {
             gpui::deferred(
                 gpui::anchored()
                     .position(hover.position)
-                    .anchor(gpui::Corner::BottomLeft)
+                    .anchor(gpui::Anchor::BottomLeft)
                     .snap_to_window_with_margin(px(8.))
                     .child(div().mb_1().child(content)),
             )
@@ -2002,6 +2007,7 @@ impl Render for ChatView {
                         offset: gpui::point(px(0.), px(0.)),
                         blur_radius: px(6.),
                         spread_radius: px(0.),
+                        inset: false,
                     }])
                     .when(!connected && self.replay.is_none(), |d| {
                         d.cursor_pointer()

@@ -40,23 +40,23 @@ const HIDDEN_REFRESH: Duration = Duration::from_secs(180);
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Root");
     cx.bind_keys([
-        KeyBinding::new("secondary-shift-]", NextStreamTab, ctx),
-        KeyBinding::new("secondary-}", NextStreamTab, ctx),
+        crate::key_binding("secondary-shift-]", NextStreamTab, ctx, cx),
+        crate::key_binding("secondary-}", NextStreamTab, ctx, cx),
         KeyBinding::new("ctrl-pagedown", NextStreamTab, ctx),
-        KeyBinding::new("secondary-shift-[", PrevStreamTab, ctx),
-        KeyBinding::new("secondary-{", PrevStreamTab, ctx),
+        crate::key_binding("secondary-shift-[", PrevStreamTab, ctx, cx),
+        crate::key_binding("secondary-{", PrevStreamTab, ctx, cx),
         KeyBinding::new("ctrl-pageup", PrevStreamTab, ctx),
-        KeyBinding::new("secondary-w", CloseStreamTab, ctx),
-        KeyBinding::new("secondary-shift-t", ReopenStreamTab, ctx),
-        KeyBinding::new("secondary-1", StreamTab1, ctx),
-        KeyBinding::new("secondary-2", StreamTab2, ctx),
-        KeyBinding::new("secondary-3", StreamTab3, ctx),
-        KeyBinding::new("secondary-4", StreamTab4, ctx),
-        KeyBinding::new("secondary-5", StreamTab5, ctx),
-        KeyBinding::new("secondary-6", StreamTab6, ctx),
-        KeyBinding::new("secondary-7", StreamTab7, ctx),
-        KeyBinding::new("secondary-8", StreamTab8, ctx),
-        KeyBinding::new("secondary-9", LastStreamTab, ctx),
+        crate::key_binding("secondary-w", CloseStreamTab, ctx, cx),
+        crate::key_binding("secondary-shift-t", ReopenStreamTab, ctx, cx),
+        crate::key_binding("secondary-1", StreamTab1, ctx, cx),
+        crate::key_binding("secondary-2", StreamTab2, ctx, cx),
+        crate::key_binding("secondary-3", StreamTab3, ctx, cx),
+        crate::key_binding("secondary-4", StreamTab4, ctx, cx),
+        crate::key_binding("secondary-5", StreamTab5, ctx, cx),
+        crate::key_binding("secondary-6", StreamTab6, ctx, cx),
+        crate::key_binding("secondary-7", StreamTab7, ctx, cx),
+        crate::key_binding("secondary-8", StreamTab8, ctx, cx),
+        crate::key_binding("secondary-9", LastStreamTab, ctx, cx),
     ]);
 }
 
@@ -262,7 +262,7 @@ impl WatchPage {
             self.update_chat(window, cx);
         }
         let fh = self.slots[self.active].player.read(cx).focus_handle(cx);
-        window.focus(&fh);
+        window.focus(&fh, cx);
     }
 
     pub fn switch_tab(&mut self, pos: usize, window: &mut Window, cx: &mut Context<Self>) {
