@@ -262,13 +262,6 @@ impl Render for ProfilePage {
         let state = self.app_state.read(cx);
         let following = state.is_following(&p.id);
         let mark = state.marks.get(&p.id, &p.login).cloned();
-        let visits: Vec<i64> = state.history.entries.iter().filter(|e| e.channel_login.eq_ignore_ascii_case(&p.login)).map(|e| e.watched_at).collect();
-        let regular = match (visits.len(), visits.iter().max()) {
-            (0, _) | (_, None) => "first time here. pull up a chair.".to_string(),
-            (1, Some(&t)) => format!("you've been here once · last here {}", widgets::relative_from_unix(t)),
-            (n, Some(&t)) if n < 5 => format!("you've been here {n} times · last here {}", widgets::relative_from_unix(t)),
-            (n, Some(&t)) => format!("a regular here · {n} visits · last here {}", widgets::relative_from_unix(t)),
-        };
 
         let header = div()
             .relative()
@@ -277,17 +270,6 @@ impl Render for ProfilePage {
             .border_color(theme::border())
             .flex()
             .flex_col()
-            .child(
-                widgets::mono(11.)
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .pb_6()
-                    .text_color(theme::text_dim())
-                    .child(format!("OTHER.PLACE / CHANNEL / {}", p.login.to_uppercase()))
-                    .child(div().flex_1().h(theme::border_px()).bg(theme::border()))
-                    .child(format!("EST. {}", p.created_at.get(..4).unwrap_or("—"))),
-            )
             .child(
                 div()
                     .flex()
@@ -326,8 +308,7 @@ impl Render for ProfilePage {
                                     .into_any_element(),
                                 None => div().text_sm().text_color(theme::text_dim()).child("Offline").into_any_element(),
                             })
-                            .when_some(live.as_ref().filter(|s| !s.tags.is_empty()), |d, s| d.child(cards::tag_chips(&s.tags)))
-                            .child(widgets::mono(11.5).text_color(theme::text_dim()).child(regular)),
+                            .when_some(live.as_ref().filter(|s| !s.tags.is_empty()), |d, s| d.child(cards::tag_chips(&s.tags))),
                     )
                     .child(
                         div()

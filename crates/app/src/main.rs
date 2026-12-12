@@ -16,7 +16,6 @@ mod nav;
 mod notify;
 mod pages;
 mod palette;
-mod quotes;
 mod player_view;
 mod root;
 mod runtime;

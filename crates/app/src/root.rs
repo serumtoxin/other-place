@@ -16,7 +16,6 @@ use crate::state::AppState;
 use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
-use crate::widgets;
 
 actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette]);
 
@@ -63,9 +62,6 @@ pub struct Root {
     tv: Entity<crate::pages::tv::TvPage>,
     profile: Option<Entity<ProfilePage>>,
     watch: Entity<WatchPage>,
-    splash: bool,
-    dose: std::time::Duration,
-    watching_since: Option<std::time::Instant>,
     palette: Entity<crate::palette::Palette>,
 }
 
@@ -155,22 +151,6 @@ impl Root {
         let sidebar = cx.new(Sidebar::new);
         let start_active = active_page(&route);
         sidebar.update(cx, |s, _| s.active = start_active);
-        let splash = true;
-        cx.spawn(async move |this: gpui::WeakEntity<Root>, cx: &mut gpui::AsyncApp| {
-            cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
-            this.update(cx, |r, cx| {
-                r.splash = false;
-                cx.notify();
-            })
-            .ok();
-            loop {
-                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         let palette = cx.new(|cx| crate::palette::Palette::new(window, cx));
         cx.subscribe_in(&palette, window, |this: &mut Root, _, _: &crate::palette::PaletteEvent, window, cx| {
             window.focus(&this.focus, cx);
@@ -179,9 +159,6 @@ impl Root {
         .detach();
         Self {
             palette,
-            splash,
-            dose: std::time::Duration::ZERO,
-            watching_since: None,
             route,
             back_stack: Vec::new(),
             topbar: cx.new(|cx| {
@@ -258,14 +235,6 @@ impl Root {
         }
         let active = active_page(&self.route);
         let watching = self.route == Route::Watch;
-        match (watching, self.watching_since) {
-            (true, None) => self.watching_since = Some(std::time::Instant::now()),
-            (false, Some(t)) => {
-                self.dose += t.elapsed();
-                self.watching_since = None;
-            }
-            _ => {}
-        }
         self.sidebar.update(cx, |s, cx| {
             s.active = active;
             s.force_collapsed = watching;
@@ -342,53 +311,6 @@ impl Root {
             }
         });
     }
-}
-
-fn colophon(route: &Route, dose: std::time::Duration, live: bool) -> impl IntoElement {
-    let path = match route {
-        Route::Browse => "browse".to_string(),
-        Route::Category(c) => format!("browse / {}", c.to_lowercase()),
-        Route::Following => "following".into(),
-        Route::Tv => "tv".into(),
-        Route::History => "history".into(),
-        Route::Profile(p) => format!("channel / {p}"),
-        Route::Watch => "watching".into(),
-    };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_3()
-        .h(px(26.))
-        .px_5()
-        .bg(theme::bg())
-        .border_t(theme::border_px())
-        .border_color(theme::border())
-        .child(
-            widgets::mono(10.5)
-                .flex()
-                .text_color(theme::text_muted())
-                .child("other")
-                .child(div().text_color(theme::accent_ink()).child("."))
-                .child("place"),
-        )
-        .child(widgets::mono(10.5).min_w_0().truncate().text_color(theme::text_dim()).child(format!("— {}", crate::quotes::of_the_day(&path))))
-        .child(div().flex_1())
-        .child(widgets::mono(10.5).flex_none().text_color(theme::text_dim()).child(if cfg!(target_os = "macos") { "⌘k terminal" } else { "ctrl+k terminal" }))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1p5()
-                .child(div().size(px(5.)).rounded_full().map(|d| if live { d.bg(theme::accent()) } else { d.border(theme::border_px()).border_color(theme::text_dim()) }))
-                .child(widgets::mono(10.5).text_color(if live { theme::text_muted() } else { theme::text_dim() }).child({
-                    let m = dose.as_secs() / 60;
-                    if m < 1 { "just arrived".to_string() } else if m < 60 { format!("here · {m}m") } else { format!("here · {}h {:02}m", m / 60, m % 60) }
-                })),
-        )
-        .child(widgets::mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("/ {path}")))
-        .child(widgets::mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("· {}", theme::scheme_id())))
 }
 
 fn page_turn(route: &Route) -> Option<impl IntoElement> {
@@ -660,7 +582,6 @@ impl Render for Root {
             .bg(theme::bg())
             .text_color(theme::text())
             .font_family(theme::ui_font())
-            .when(self.route != Route::Watch && self.route != Route::Tv, |d| d.child(div().absolute().inset_0().bg(theme::bg()).child(crate::widgets::backdrop())))
             .when(!fullscreen, |d| {
                 d.child(AnyView::from(self.topbar.clone()).cached(StyleRefinement::default().w_full().h(px(crate::topbar::height()))))
             })
@@ -678,10 +599,6 @@ impl Render for Root {
                     .child(div().relative().flex_1().min_w_0().h_full().child(content).children(page_turn(&self.route)))
                     .children(chat_panel),
             )
-            .when(!fullscreen, |d| {
-                let dose = self.dose + self.watching_since.map_or(std::time::Duration::ZERO, |t| t.elapsed());
-                d.child(colophon(&self.route, dose, self.watching_since.is_some()))
-            })
             .when(theater && !window.is_fullscreen(), |d| {
                 // This strip is window chrome: dragging it moves the window and
                 // double-clicking maximizes it. In theater the top bar is gone,
@@ -712,7 +629,6 @@ impl Render for Root {
             .children(settings_modal)
             .child(crate::notify::Notifier::global(cx))
             .child(self.palette.clone())
-            .when(self.splash, |d| d.child(div().absolute().inset_0().occlude().child(crate::widgets::ink::splash())))
             .child(crate::images::painted())
             .children(crate::topbar::resize_handles(window))
     }

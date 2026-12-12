@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Bounds, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, Svg, canvas, div, point, prelude::*, px, quad, size, svg,
+    AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, Svg, div, prelude::*, px, svg,
 };
 
 use crate::theme;
@@ -99,37 +99,6 @@ pub fn link_chip(text: impl Into<SharedString>) -> Div {
     chip(text).text_color(theme::readable_on(theme::accent_hover(), theme::surface(), 4.5))
 }
 
-pub fn backdrop() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        |bounds: Bounds<Pixels>, _, window, cx| {
-            let pal = theme::p();
-            let dot = pal.dots;
-            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let at = |x: f32, y: f32, bw: f32, bh: f32| {
-                Bounds::new(point(bounds.left() + px(x), bounds.top() + px(y)), size(px(bw), px(bh)))
-            };
-            let screen = window.display(cx).map(|d| d.bounds().size).unwrap_or(bounds.size);
-            let side = (f32::from(screen.width.max(screen.height)) * 0.8).max(640.);
-            let field = at(w - side * 0.62, h - side * 0.66, side, side);
-            let sf = window.scale_factor();
-            let k = sf * 2.;
-            let small = Bounds::new(field.origin, size(field.size.width / k, field.size.height / k));
-            let o = field.origin.scale(sf);
-            let up = gpui::TransformationMatrix::unit().translate(o).scale(size(k, k)).translate(field.origin.scale(-sf));
-            window
-                .paint_svg(small, "ax/art/topo.svg".into(), None, up, dot.opacity(if theme::is_light() { 0.16 } else { 0.11 }), cx)
-                .ok();
-            let unit = side / 118.;
-            let r = 8.8 * unit;
-            let dot_at = at(w - side * 0.62 + (89.2 + 6.) * unit - r, h - side * 0.66 + (56.9 - 0.3) * unit - r, r * 2., r * 2.);
-            window.paint_quad(quad(dot_at, px(r), theme::accent().opacity(0.22), px(0.), gpui::transparent_black(), Default::default()));
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
 fn avatar_inner(url: SharedString, size: Pixels) -> Div {
     div()
         .size_full()
@@ -223,13 +192,7 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
 }
 
 pub fn page_title(text: impl Into<SharedString>) -> Div {
-    let text: SharedString = text.into();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(mono(11.).text_color(theme::text_dim()).child(SharedString::from(format!("other.place / {}", text.to_lowercase()))))
-        .child(display_text(text, crate::pages::cards::heading_size(38.)).text_color(theme::text()))
+    display_text(text, crate::pages::cards::heading_size(38.)).text_color(theme::text())
 }
 
 pub fn empty_state(text: impl Into<SharedString>) -> Div {

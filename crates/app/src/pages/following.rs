@@ -283,13 +283,6 @@ impl Render for FollowingPage {
         let trouble = state.feed_trouble.clone();
         let validating = state.login == LoginState::Validating;
         let live_by_id: HashMap<String, Stream> = state.live.iter().map(|s| (s.user_id.clone(), s.clone())).collect();
-        let usual: Option<String> = state
-            .live
-            .iter()
-            .map(|s| (s, state.history.entries.iter().filter(|e| e.channel_login.eq_ignore_ascii_case(&s.user_login)).count()))
-            .filter(|(_, n)| *n >= 3)
-            .max_by_key(|(_, n)| *n)
-            .map(|(s, _)| s.user_name.clone());
         let channels: Vec<Channel> = state
             .follows
             .iter()
@@ -309,7 +302,6 @@ impl Render for FollowingPage {
         let viewers: HashMap<String, u64> = live_by_id.iter().map(|(k, s)| (k.clone(), s.viewer_count)).collect();
         let app_state = self.app_state.clone();
         let is_logged_in = state.is_logged_in();
-        let me_login = state.me.as_ref().map(|m| m.login.clone());
         let follow_count = state.follows.len();
         let all_ids: Vec<String> = state.follows.iter().map(|f| f.broadcaster_id.clone()).collect();
 
@@ -336,20 +328,12 @@ impl Render for FollowingPage {
             },
         );
         let live_count = live_by_id.len();
-        let header = cards::greeting(
+        let header = cards::header(
             "Following",
-            match me_login {
-                Some(me) => format!("{}, {me}.", cards::time_of_day()),
-                None => format!("{}.", cards::time_of_day()),
-            },
             if trouble.is_some() && logged_in {
-                "checking who's around…".to_string()
+                "loading…".to_string()
             } else {
-                let line = format!("{live_count} of your {follow_count} regulars {} in", if live_count == 1 { "is" } else { "are" });
-                match &usual {
-                    Some(name) => format!("{line} · your usual, {}, is on", name.to_lowercase()),
-                    None => line,
-                }
+                format!("{live_count} of {follow_count} live")
             },
         );
         let controls = div()
@@ -501,7 +485,7 @@ impl FollowingPage {
                     .gap_3()
                     .child(widgets::section_title(format!("Live now ({})", live_items.len())))
                     .child(if live_items.is_empty() {
-                        widgets::empty_state(if loading { "Loading…" } else { "None of your regulars are in yet. Rooms fill up later; check back." }).into_any_element()
+                        widgets::empty_state(if loading { "Loading…" } else { "No followed channels are live right now." }).into_any_element()
                     } else {
                         div().flex().flex_wrap().gap_2().children(live_items).into_any_element()
                     }),

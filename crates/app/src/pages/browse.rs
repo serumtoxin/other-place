@@ -191,12 +191,11 @@ impl Render for BrowsePage {
                         .pb_8()
                         .border_b(theme::border_px())
                         .border_color(theme::border())
-                        .child(widgets::mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE / CATEGORIES"))
-                        .child(widgets::display_text("what's on, by the room.", cards::heading_size(46.)).text_color(theme::text()))
+                        .child(widgets::display_text("Categories", cards::heading_size(46.)).text_color(theme::text()))
                         .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if games_count == 0 {
-                            "checking what's on…".to_string()
+                            "loading…".to_string()
                         } else {
-                            format!("{games_count} busiest categories · search for any other")
+                            format!("{games_count} top categories")
                         }))
                         .child(div().flex().pt_2().child(switch)),
                 )
@@ -320,9 +319,9 @@ impl Render for CategoryPage {
         body = if let Some(e) = &self.error {
             body.child(widgets::empty_state(e.clone()))
         } else if self.loading && self.streams.is_empty() {
-            body.child(widgets::empty_state("Checking who's in…"))
+            body.child(widgets::empty_state("Loading…"))
         } else if self.streams.is_empty() {
-            body.child(widgets::empty_state("Nobody's in this room right now. Try another, or check back later."))
+            body.child(widgets::empty_state("No live streams in this category."))
         } else {
             body.child(stream_grid("category-grid", &self.streams))
         };
@@ -346,12 +345,11 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .flex_col()
                     .min_w_0()
                     .gap_3()
-                    .child(widgets::mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE"))
-                    .child(widgets::display_text(crate::quotes::whos_around(), cards::heading_size(46.)).text_color(theme::text()))
+                    .child(widgets::display_text("Browse", cards::heading_size(46.)).text_color(theme::text()))
                     .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if streams.is_empty() {
-                        "checking who's in…".to_string()
+                        "loading…".to_string()
                     } else {
-                        format!("{} rooms open on the front page · {} people hanging out", streams.len(), widgets::format_count(total))
+                        format!("{} live streams · {} viewers", streams.len(), widgets::format_count(total))
                     }))
                     .child(div().flex().pt_2().child(switch)),
             )

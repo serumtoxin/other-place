@@ -93,7 +93,7 @@ impl Sidebar {
                 })
                 .collect()
         };
-        self.live_index(rows, collapsed, if logged_in { "your regulars, in" } else { "open rooms" }, cx)
+        self.live_index(rows, collapsed, if logged_in { "Following" } else { "Live" }, cx)
     }
 
     fn live_index(&self, rows: Vec<LiveRow>, collapsed: bool, title: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {

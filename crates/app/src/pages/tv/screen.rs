@@ -97,14 +97,6 @@ impl TvPage {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(6.)).rounded_full().bg(moss))
-                            .child(widgets::mono(10.).text_color(theme::text_dim()).child("other.place — tuner")),
-                    )
-                    .child(
-                        div()
-                            .flex()
                             .flex_row()
                             .items_center()
                             .gap_3()
@@ -119,7 +111,7 @@ impl TvPage {
                             .flex()
                             .text_color(theme::text_muted())
                             .child(div().text_color(theme::accent_ink()).child("› "))
-                            .child(if who.is_empty() { "finding a room".to_string() } else { format!("dropping in on {who}") })
+                            .child(if who.is_empty() { "tuning…".to_string() } else { who })
                             .child(div().text_color(if cursor { ink } else { gpui::transparent_black() }).child("_")),
                     ),
             )
@@ -225,7 +217,6 @@ fn screen_message(title: impl Into<SharedString>, detail: Option<String>) -> gpu
                     .gap_1()
                     .px_4()
                     .py_3()
-                    .child(widgets::mono(10.).text_color(theme::text_dim()).child("other.place — tuner"))
                     .child(
                         widgets::mono(14.)
                             .flex()

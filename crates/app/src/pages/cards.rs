@@ -211,39 +211,6 @@ pub fn header_with(
         .border_color(theme::border())
 }
 
-pub fn greeting(page: &str, line: String, subtitle: impl Into<gpui::SharedString>) -> gpui::Div {
-    let subtitle: gpui::SharedString = subtitle.into();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .gap_4()
-        .pb_6()
-        .border_b(theme::border_px())
-        .border_color(theme::border())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .mr_auto()
-                .gap_2()
-                .child(widgets::mono(11.).text_color(theme::text_dim()).child(format!("other.place / {}", page.to_lowercase())))
-                .child(widgets::display_text(line, heading_size(42.)).text_color(theme::text()))
-                .child(widgets::mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase())),
-        )
-}
-
-pub fn time_of_day() -> &'static str {
-    use chrono::Timelike;
-    match chrono::Local::now().hour() {
-        5..=11 => "good morning",
-        12..=16 => "good afternoon",
-        17..=21 => "good evening",
-        _ => "up late",
-    }
-}
-
 pub fn tag_chips(tags: &[String]) -> gpui::Div {
     div().flex().flex_wrap().gap_1().children(tags.iter().map(|t| widgets::chip(t.clone())))
 }

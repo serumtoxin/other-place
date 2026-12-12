@@ -204,7 +204,7 @@ impl Render for Palette {
                             .border_b(theme::border_px())
                             .border_color(theme::border())
                             .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("other.place — terminal"))
+                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("command palette"))
                             .child(div().flex_1())
                             .child(widgets::mono(10.5).text_color(theme::text_dim()).child("esc")),
                     )
@@ -235,8 +235,7 @@ impl Render for Palette {
                             .border_color(theme::border())
                             .text_color(theme::text_dim())
                             .child("↑↓ move")
-                            .child("↵ run")
-                            .child("try: wander"),
+                            .child("↵ run"),
                     ),
             )
             .into_any_element()

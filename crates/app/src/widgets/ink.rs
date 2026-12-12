@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, IntoElement, ParentElement, Styled, Transformation, canvas, div, point,
+    IntoElement, ParentElement, Styled, Transformation, canvas, div, point,
     prelude::FluentBuilder, px, radians, svg,
 };
 
@@ -94,79 +94,6 @@ pub fn searching(width: f32) -> impl IntoElement {
         .child(arm)
         .child(dot)
         .child(next_loop_frame())
-}
-
-pub fn splash() -> impl IntoElement {
-    let size = 168.;
-    let layer = |i: usize| {
-        let start = 0.06 + (4 - i) as f32 * 0.07;
-        svg()
-            .path(format!("ax/mark/l{i}.svg"))
-            .absolute()
-            .inset_0()
-            .size(px(size))
-            .text_color(theme::text().opacity(0.))
-            .with_animation(
-                ("splash-layer", i),
-                Animation::new(Duration::from_millis(2400)),
-                move |el, t| {
-                    let k = ((t - start) / 0.16).clamp(0., 1.);
-                    let grow = 0.9 + 0.1 * (1. - (1. - k).powi(3));
-                    el.text_color(theme::text().opacity(k)).with_transformation(Transformation::scale(gpui::size(grow, grow)))
-                },
-            )
-    };
-    let protein = svg()
-        .path("ax/mark/full-p.svg")
-        .absolute()
-        .inset_0()
-        .size(px(size))
-        .text_color(theme::accent().opacity(0.))
-        .with_animation("splash-protein", Animation::new(Duration::from_millis(2400)), move |el, t| {
-            let k = ((t - 0.42) / 0.1).clamp(0., 1.);
-            let s = if k < 1. { 0.4 + 0.75 * k } else { 1. };
-            el.text_color(theme::accent().opacity(k)).with_transformation(Transformation::scale(gpui::size(s.min(1.15), s.min(1.15))))
-        });
-    let mono = |sz: f32| div().font_family(theme::mono_font()).text_size(px(sz));
-    let words = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .child(
-            mono(18.)
-                .flex()
-                .text_color(theme::text())
-                .child("other")
-                .child(div().text_color(theme::accent_ink()).child("."))
-                .child("place"),
-        )
-        .child(mono(11.).text_color(theme::text_dim()).child("a small dose of live video"))
-        .with_animation("splash-words", Animation::new(Duration::from_millis(2400)), |el, t| {
-            el.opacity(((t - 0.55) / 0.15).clamp(0., 1.))
-        });
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_6()
-        .bg(theme::bg())
-        .child(
-            div()
-                .relative()
-                .size(px(size))
-                .child(layer(4))
-                .child(layer(3))
-                .child(layer(2))
-                .child(layer(1))
-                .child(layer(0))
-                .child(protein),
-        )
-        .child(words)
-        .with_animation("splash", Animation::new(Duration::from_millis(2400)), |el, t| el.opacity(1. - ((t - 0.86) / 0.14).clamp(0., 1.)))
 }
 
 pub fn off_air(width: f32) -> impl IntoElement {

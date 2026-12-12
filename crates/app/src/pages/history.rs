@@ -97,7 +97,7 @@ impl HistoryPage {
                 move |_, _, cx| app_state.update(cx, |s, cx| s.clear_history(tab, cx))
             });
             let receipt = receipt(&self.app_state.read(cx).history.entries);
-            let header = super::cards::greeting("History", "the places you've been.".into(), "every room you sat in, by type")
+            let header = super::cards::header("History", "")
                 .child(div().flex().flex_col().items_end().gap_3().child(receipt).child(clear));
             let empty = self.rows.is_empty();
             return column(
@@ -463,7 +463,7 @@ impl HistoryPage {
                 }))
                 .into_any_element()
         };
-        let header = super::cards::header("History", "Everything you've watched, by type");
+        let header = super::cards::header("History", "");
         super::cards::page("history-page", super::cards::content().child(header).child(div().flex().child(tab_bar)).child(list))
     }
 
@@ -532,7 +532,7 @@ impl HistoryPage {
                 }))
                 .into_any_element()
         };
-        let header = super::cards::header("History", "Everything you've watched, by type");
+        let header = super::cards::header("History", "");
         super::cards::page("history-page", super::cards::content().child(header).child(div().flex().child(tab_bar)).child(list))
     }
 }
@@ -597,5 +597,4 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
                 .child(widgets::mono(11.).text_color(theme::text()).child("total visits"))
                 .child(widgets::mono(11.).text_color(theme::accent_ink()).child(week.len().to_string())),
         )
-        .child(widgets::mono(10.).pt_1().text_color(theme::text_dim()).child("come back anytime."))
 }
