@@ -8,8 +8,9 @@
 #                                        and .dmg (both flags can be combined)
 #
 # Environment:
-#   CODESIGN_IDENTITY  identity to sign with; default "-" (ad hoc, needs no
-#                      developer account or keychain)
+#   CODESIGN_IDENTITY  identity to sign with; defaults to "Other Place Signing"
+#                      if installed in your keychain, otherwise "-" (ad hoc)
+#   CODESIGN_KEYCHAIN  optional keychain path containing CODESIGN_IDENTITY
 #   CARGO_FLAGS        extra cargo build flags, e.g. --locked
 set -eu
 cd "$(dirname "$0")/.."
@@ -23,7 +24,17 @@ for arg in "$@"; do
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
-identity=${CODESIGN_IDENTITY:--}
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+    identity="$CODESIGN_IDENTITY"
+else
+    # Reuse the persistent local signing certificate if installed in the user's
+    # keychain so local builds match GitHub Actions builds.
+    found=$(security find-identity -p codesigning 2>/dev/null \
+        | grep '"Other Place Signing"' \
+        | sed -n 's/^[[:space:]]*[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' \
+        | head -n 1 || true)
+    identity="${found:--}"
+fi
 
 if [ -z "${DEVELOPER_DIR:-}" ] && ! xcrun -sdk macosx --find metal >/dev/null 2>&1 \
     && [ -d /Applications/Xcode.app/Contents/Developer ]; then
@@ -74,12 +85,20 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-# Sign the whole bundle (ad hoc by default, no developer account), so its
-# signature carries the bundle id: Notification Center won't take
-# notifications from the app otherwise.
-codesign --force --sign "$identity" "$app"
+# Sign the whole bundle. When a persistent certificate is configured (via
+# CODESIGN_IDENTITY or a local "Other Place Signing" cert), every build shares
+# the same Designated Requirement so macOS Keychain & firewall permissions
+# persist across updates. Falls back to ad hoc ("-") when no cert is present.
+if [ -n "${CODESIGN_KEYCHAIN:-}" ]; then
+    codesign --force --sign "$identity" --keychain "$CODESIGN_KEYCHAIN" --timestamp=none "$app"
+elif [ "$identity" = "-" ]; then
+    codesign --force --sign "-" "$app"
+else
+    codesign --force --sign "$identity" --timestamp=none "$app"
+fi
+codesign -d -r- "$app" 2>&1 | grep -E '^(Executable|designated)' || true
 "$app/Contents/MacOS/other-place" --version
-echo "Built $app ($arch)"
+echo "Built $app ($arch, signed: $identity)"
 
 if $package; then
     mkdir -p dist

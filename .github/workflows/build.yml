@@ -120,14 +120,62 @@ jobs:
       - name: Test
         run: cargo test --release --locked --workspace --target aarch64-apple-darwin
 
+      - name: Configure signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_CERT_PASSWORD" ]; then
+            echo "MACOS_CERT_P12/MACOS_CERT_PASSWORD not set; falling back to ad-hoc signing."
+            exit 0
+          fi
+
+          keychain="$RUNNER_TEMP/other-place-signing.keychain-db"
+          p12="$RUNNER_TEMP/other-place-signing.p12"
+          kc_pass=$(openssl rand -hex 24)
+          echo "::add-mask::$kc_pass"
+
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$p12"
+          chmod 600 "$p12"
+
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" >/dev/null
+          rm -f "$p12"
+
+          # Keep existing user keychains alongside the temporary signing keychain.
+          security list-keychains -d user -s "$keychain" ~/Library/Keychains/login.keychain-db
+
+          identity=$(security find-identity -p codesigning "$keychain" \
+            | sed -n 's/^[[:space:]]*[0-9]*) \([0-9A-F]\{40\}\) .*/\1/p' \
+            | head -n 1)
+          if [ -z "$identity" ]; then
+            echo "::error::No code signing identity found in MACOS_CERT_P12"
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "CODESIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "Configured macOS signing identity: $identity"
+
       - name: Build and package
-        # Signed ad hoc (no developer account), so not notarized: see the
-        # release notes for opening it the first time.
+        # Uses the persistent repo signing cert when MACOS_CERT_P12 is set
+        # (so Keychain/firewall approvals persist across in-app updates), or
+        # falls back to ad-hoc signing on forks.
         env:
           CARGO_FLAGS: --locked
         run: |
           scripts/bundle-macos.sh --universal --package
           lipo -archs "target/release/Other Place.app/Contents/MacOS/other-place"
+
+      - name: Clean up signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/other-place-signing.p12"
+          if [ -f "$RUNNER_TEMP/other-place-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/other-place-signing.keychain-db" || true
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

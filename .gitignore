@@ -18,6 +18,7 @@ Thumbs.db
 
 # Logs and local environment
 *.log
+*.p12
 .env
 .env.*
 
