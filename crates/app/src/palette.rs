@@ -7,7 +7,7 @@ use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::state::AppState;
 use crate::theme;
-use crate::widgets::input::{InputEvent, TextInput};
+use crate::widgets::{self, input::{InputEvent, TextInput}};
 
 pub enum PaletteEvent {
     Closed,
@@ -144,7 +144,6 @@ impl Render for Palette {
         }
         let entries = self.entries(self.input.read(cx).text(), cx);
         let selected = self.selected.min(entries.len().saturating_sub(1));
-        let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
         let rows = entries.into_iter().enumerate().map(|(i, e)| {
             let on = i == selected;
             let (verb, rest) = e.command.split_once(' ').map_or((e.command.as_str(), ""), |(a, b)| (a, b));
@@ -164,16 +163,16 @@ impl Render for Palette {
                     cx.stop_propagation();
                     this.run(entry.clone(), cx);
                 }))
-                .child(mono(12.).w(px(10.)).text_color(theme::accent_ink()).child(if on { "›" } else { "" }))
+                .child(widgets::mono(12.).w(px(10.)).text_color(theme::accent_ink()).child(if on { "›" } else { "" }))
                 .child(
-                    mono(12.5)
+                    widgets::mono(12.5)
                         .flex()
                         .gap_2()
                         .child(div().text_color(if on { theme::accent_ink() } else { theme::text_muted() }).child(verb))
                         .child(div().text_color(theme::text()).child(rest)),
                 )
                 .child(div().flex_1())
-                .child(mono(10.5).text_color(theme::text_dim()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
+                .child(widgets::mono(10.5).text_color(theme::text_dim()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
         });
         div()
             .absolute()
@@ -183,7 +182,7 @@ impl Render for Palette {
             .flex_col()
             .items_center()
             .pt(px(120.))
-            .bg(gpui::black().opacity(0.45))
+            .bg(theme::scrim())
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
             .child(
                 div()
@@ -191,7 +190,7 @@ impl Render for Palette {
                     .flex()
                     .flex_col()
                     .bg(theme::bg())
-                    .border_1()
+                    .border(theme::border_px())
                     .border_color(theme::border())
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -202,12 +201,12 @@ impl Render for Palette {
                             .gap_2()
                             .h(px(28.))
                             .px_4()
-                            .border_b_1()
+                            .border_b(theme::border_px())
                             .border_color(theme::border())
                             .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                            .child(mono(10.5).text_color(theme::text_dim()).child("other.place — terminal"))
+                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("other.place — terminal"))
                             .child(div().flex_1())
-                            .child(mono(10.5).text_color(theme::text_dim()).child("esc")),
+                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("esc")),
                     )
                     .child(
                         div()
@@ -216,7 +215,7 @@ impl Render for Palette {
                             .gap_2()
                             .h(px(44.))
                             .px_4()
-                            .border_b_1()
+                            .border_b(theme::border_px())
                             .border_color(theme::border())
                             .font_family(theme::mono_font())
                             .text_size(px(14.))
@@ -226,13 +225,13 @@ impl Render for Palette {
                     )
                     .child(div().flex().flex_col().py_1().children(rows))
                     .child(
-                        mono(10.)
+                        widgets::mono(10.)
                             .flex()
                             .gap_4()
                             .h(px(26.))
                             .items_center()
                             .px_4()
-                            .border_t_1()
+                            .border_t(theme::border_px())
                             .border_color(theme::border())
                             .text_color(theme::text_dim())
                             .child("↑↓ move")

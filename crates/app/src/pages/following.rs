@@ -33,7 +33,7 @@ impl Render for DraggedChannel {
             .py_1p5()
             .rounded(theme::radius_sm())
             .bg(theme::marker())
-            .border(px(theme::border_w()))
+            .border(theme::border_px())
             .border_color(theme::border())
             .text_sm()
             .text_color(theme::on_marker())
@@ -150,7 +150,7 @@ impl FollowingPage {
                 .gap_2()
                 .p_1p5()
                 .cursor_pointer()
-                .border_b_1()
+                .border_b(theme::border_px())
                 .border_color(theme::border())
                 .font_family(theme::mono_font())
                 .hover(|s| s.bg(theme::surface_2()))
@@ -240,7 +240,7 @@ impl FollowingPage {
                         .id(SharedStr::from(format!("section-empty-{key}")))
                         .p_4()
                         .rounded(theme::radius_sm())
-                        .border_1()
+                        .border(theme::border_px())
                         .border_dashed()
                         .border_color(theme::border())
                         .text_sm()
@@ -396,7 +396,6 @@ impl Render for FollowingPage {
                 FeedTrouble::Retrying { reason } => (reason, "refreshing your channels now…".to_string()),
             };
             let app_state = self.app_state.clone();
-            let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
             body = body.child(
                 div()
                     .flex()
@@ -405,14 +404,14 @@ impl Render for FollowingPage {
                     .gap_2()
                     .py_6()
                     .child(widgets::display_text("reconnecting to twitch", 13.).text_color(theme::text()))
-                    .child(mono(12.).text_color(theme::text_muted()).child(what))
+                    .child(widgets::mono(12.).text_color(theme::text_muted()).child(what))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                            .child(mono(12.).text_color(theme::accent_ink()).child(next)),
+                            .child(widgets::mono(12.).text_color(theme::accent_ink()).child(next)),
                     )
                     .child(
                         div().pt_2().child(button("feed-retry", "refresh now", ButtonStyle::Secondary, move |_, _, cx| {

@@ -92,14 +92,12 @@ struct DraggedTab {
 
 impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        widgets::mono(11.)
             .px_2()
             .py_1()
             .bg(theme::surface_2())
-            .border_1()
+            .border(theme::border_px())
             .border_color(theme::accent())
-            .font_family(theme::mono_font())
-            .text_size(px(11.))
             .text_color(theme::text())
             .child(self.label.clone())
     }
@@ -759,7 +757,7 @@ impl WatchPage {
                     })
                     .when(main, |d| d.child(widgets::icon("play").size_3()))
                     .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3()))
-                    .child(div().max_w(px(160.)).font_family(theme::mono_font()).text_size(px(11.)).child(widgets::fit_quiet(label.clone())))
+                    .child(widgets::mono(11.).max_w(px(160.)).child(widgets::fit_quiet(label.clone())))
                     .child(
                         div()
                             .id(("close-watch-tab", pos))
@@ -804,8 +802,8 @@ impl WatchPage {
             .gap_1()
             .p_1()
             .bg(theme::surface())
-            .when(floating, |d| d.border(px(theme::border_w())).border_color(theme::border()))
-            .when(!floating, |d| d.border_b_1().border_color(theme::border()))
+            .when(floating, |d| d.border(theme::border_px()).border_color(theme::border()))
+            .when(!floating, |d| d.border_b(theme::border_px()).border_color(theme::border()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.strip_hovered = *hovered;
                 cx.notify();
@@ -892,50 +890,39 @@ impl WatchPage {
         if !self.closed.is_empty() {
             items.push(("refresh", "Reopen closed tab".into(), Some(keys("⌘⇧T", "Ctrl+Shift+T")), Rc::new(|w, window, cx| w.reopen_closed_tab(window, cx))));
         }
+        let content = div()
+            .min_w(px(220.))
+            .flex()
+            .flex_col()
+            .children(items.into_iter().enumerate().map(|(i, (icon_name, label, hint, action))| {
+                let id = gpui::ElementId::from(("watch-tab-menu-item", i));
+                let hovered = crate::hover::is(&id);
+                widgets::menu_item(
+                    id,
+                    icon_name,
+                    label,
+                    cx.listener(move |this, _, window, cx| {
+                        this.tab_menu = None;
+                        action(this, window, cx);
+                        cx.notify();
+                    }),
+                )
+                .when_some(hint, |d, h| {
+                    d.child(div().flex_1())
+                        .child(widgets::mono(12.).text_color(if hovered { theme::on_accent() } else { theme::text_dim() }).child(h))
+                })
+            }));
         Some(
-            super::popover_layer(
-                gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("watch-tab-menu")
-                        .occlude()
-                        .min_w(px(220.))
-                        .py_1()
-                        .rounded(theme::radius_sm())
-                        .bg(theme::surface_2())
-                        .border(px(theme::border_w()))
-                        .border_color(theme::border())
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.tab_menu = None;
-                            cx.notify();
-                        }))
-                        .children(items.into_iter().enumerate().map(|(i, (icon_name, label, hint, action))| {
-                            let id = gpui::ElementId::from(("watch-tab-menu-item", i));
-                            let hovered = crate::hover::is(&id);
-                            crate::hover::track(div().id(id.clone()), id)
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_1p5()
-                                .text_sm()
-                                .text_color(theme::text())
-                                .cursor_pointer()
-                                .rounded(theme::radius_sm())
-                                .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
-                                .child(widgets::icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
-                                .child(div().flex_1().child(label))
-                                .when_some(hint, |d, h| {
-                                    d.child(div().font_family(theme::mono_font()).text_xs().text_color(if hovered { theme::on_accent() } else { theme::text_dim() }).child(h))
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.tab_menu = None;
-                                    action(this, window, cx);
-                                    cx.notify();
-                                }))
-                        })),
-                ),
-                in_floating_strip,
-            ),
+            widgets::Popover::new("watch-tab-menu", content)
+                .position(at)
+                .priority(theme::z::MENU)
+                .deferred(!in_floating_strip)
+                .padding(px(theme::spacing::POPOVER_MENU_PAD))
+                .on_dismiss(cx.listener(|this, _, _, cx| {
+                    this.tab_menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
         )
     }
 }

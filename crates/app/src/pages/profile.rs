@@ -222,7 +222,7 @@ fn stat(label: &'static str, value: String) -> impl IntoElement {
         .flex_col()
         .gap_0p5()
         .child(widgets::display_text(label, 8.).text_color(theme::text_dim()))
-        .child(div().font_family(theme::mono_font()).text_size(px(18.)).text_color(theme::text()).child(value))
+        .child(widgets::mono(18.).text_color(theme::text()).child(value))
 }
 
 impl Render for ProfilePage {
@@ -273,21 +273,19 @@ impl Render for ProfilePage {
         let header = div()
             .relative()
             .pb_8()
-            .border_b_1()
+            .border_b(theme::border_px())
             .border_color(theme::border())
             .flex()
             .flex_col()
             .child(
-                div()
+                widgets::mono(11.)
                     .flex()
                     .items_center()
                     .gap_3()
                     .pb_6()
-                    .font_family(theme::mono_font())
-                    .text_size(px(11.))
                     .text_color(theme::text_dim())
                     .child(format!("OTHER.PLACE / CHANNEL / {}", p.login.to_uppercase()))
-                    .child(div().flex_1().h(px(1.)).bg(theme::border()))
+                    .child(div().flex_1().h(theme::border_px()).bg(theme::border()))
                     .child(format!("EST. {}", p.created_at.get(..4).unwrap_or("—"))),
             )
             .child(
@@ -312,9 +310,9 @@ impl Render for ProfilePage {
                                     .gap_x_2()
                                     .child(widgets::display_name(&p.display_name, cards::heading_size(48.)).min_w_0().text_color(theme::text()))
                                     .when(p.partner, |d| d.child(widgets::verified(22.).id("partner-check").tooltip(|_, cx| widgets::Tooltip::view("Twitch partner", cx))))
-                                    .when(p.affiliate, |d| d.child(widgets::pill("Affiliate", theme::surface_3(), theme::text_muted())))
-                                    .when(following, |d| d.child(widgets::pill("Following", theme::secondary(), gpui::white())))
-                                    .when_some(mark.as_ref().and_then(|m| m.tag), |d, t| d.child(widgets::pill(t.label(), theme::tag_color(t), gpui::black()))),
+                                    .when(p.affiliate, |d| d.child(widgets::pill("Affiliate", theme::surface_3())))
+                                    .when(following, |d| d.child(widgets::pill("Following", theme::secondary())))
+                                    .when_some(mark.as_ref().and_then(|m| m.tag), |d, t| d.child(widgets::pill(t.label(), theme::tag_color(t)))),
                             )
                             .child(match &live {
                                 Some(s) => div()
@@ -329,7 +327,7 @@ impl Render for ProfilePage {
                                 None => div().text_sm().text_color(theme::text_dim()).child("Offline").into_any_element(),
                             })
                             .when_some(live.as_ref().filter(|s| !s.tags.is_empty()), |d, s| d.child(cards::tag_chips(&s.tags)))
-                            .child(div().font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_dim()).child(regular)),
+                            .child(widgets::mono(11.5).text_color(theme::text_dim()).child(regular)),
                     )
                     .child(
                         div()
@@ -413,11 +411,9 @@ impl Render for ProfilePage {
                             .gap_y_1()
                             .p_3()
                             .child(
-                                div()
+                                widgets::mono(15.)
                                     .w(px(date_w))
                                     .flex_none()
-                                    .font_family(theme::mono_font())
-                                    .text_size(px(15.))
                                     .text_color(theme::text())
                                     .child(format_schedule_time(&seg.start, seg.end.as_deref())),
                             )

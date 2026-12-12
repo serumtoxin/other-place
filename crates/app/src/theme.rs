@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{FontWeight, Hsla, Pixels, SharedString, WindowAppearance, px, rgb, rgba};
+use gpui::{Background, BoxShadow, FontWeight, Hsla, Pixels, SharedString, WindowAppearance, point, px, rgb, rgba};
 
 pub use crate::themes::THEMES;
 
@@ -99,6 +99,15 @@ pub struct Palette {
     pub highlight_bg: Hsla,
     pub alt_row: Hsla,
     pub overlay: Hsla,
+    pub scrim: Hsla,
+    pub scrim_strong: Hsla,
+    pub media_bg: Hsla,
+    pub on_media: Hsla,
+    pub video_bg: Hsla,
+    pub hud_scrim_top: Hsla,
+    pub hud_scrim_bottom: Hsla,
+    pub hud_scrim_end: Hsla,
+    pub on_tag: Hsla,
     pub shadow: Hsla,
     pub dots: Hsla,
 }
@@ -204,6 +213,15 @@ fn video_palette(pal: &Palette) -> Palette {
         highlight_bg: pal.highlight_bg,
         alt_row: pal.alt_row,
         overlay: ca(0x000000d9),
+        scrim: pal.scrim,
+        scrim_strong: pal.scrim_strong,
+        media_bg: pal.media_bg,
+        on_media: pal.on_media,
+        video_bg: pal.video_bg,
+        hud_scrim_top: pal.hud_scrim_top,
+        hud_scrim_bottom: pal.hud_scrim_bottom,
+        hud_scrim_end: pal.hud_scrim_end,
+        on_tag: pal.on_tag,
         shadow: pick(ca(0x00000099), pal.shadow),
         dots: pal.dots,
     }
@@ -219,8 +237,27 @@ macro_rules! color_fns {
 color_fns!(
     bg, surface, surface_2, surface_3, well, hover, border, text, text_muted, text_dim, accent,
     accent_hover, accent_soft, on_accent, secondary, marker, on_marker, live, success, danger, mention_bg,
-    highlight_bg, alt_row, overlay,
+    highlight_bg, alt_row, overlay, scrim, scrim_strong, media_bg, on_media, video_bg,
+    hud_scrim_top, hud_scrim_bottom, hud_scrim_end, on_tag, shadow,
 );
+
+/// Top-down video HUD gradient scrim (dark at top edge fading to transparent).
+pub fn hud_gradient_top() -> Background {
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(hud_scrim_top(), 0.),
+        gpui::linear_color_stop(hud_scrim_end(), 1.),
+    )
+}
+
+/// Bottom-up video HUD gradient scrim (dark at bottom edge fading to transparent).
+pub fn hud_gradient_bottom() -> Background {
+    gpui::linear_gradient(
+        0.,
+        gpui::linear_color_stop(hud_scrim_bottom(), 0.),
+        gpui::linear_color_stop(hud_scrim_end(), 1.),
+    )
+}
 
 fn luminance(c: Hsla) -> f32 {
     let c = c.to_rgb();
@@ -278,6 +315,47 @@ pub fn set_chat_chrome_hidden(hidden: bool) -> bool {
 
 pub fn border_w() -> f32 {
     style().border_w
+}
+
+pub fn border_px() -> Pixels {
+    px(border_w())
+}
+
+/// Standard z-priority tiers for deferred overlays and popovers.
+pub mod z {
+    pub const POPOVER: usize = 1;
+    pub const TOOLTIP: usize = 2;
+    pub const MENU: usize = 3;
+    pub const MODAL: usize = 4;
+}
+
+/// Shared responsive layout breakpoints (logical pixels).
+pub mod breakpoint {
+    pub const COMPACT: f32 = 480.;
+    pub const MEDIUM: f32 = 640.;
+    pub const WIDE: f32 = 760.;
+}
+
+/// Shared layout and chrome spacing constants (logical pixels).
+pub mod spacing {
+    pub const CHAT_HEADER_H: f32 = 38.;
+    pub const CONTROL_H: f32 = 30.;
+    pub const CONTROL_SM_H: f32 = 22.;
+    pub const POPOVER_MARGIN: f32 = 8.;
+    pub const POPOVER_OFFSET: f32 = 6.;
+    pub const POPOVER_PAD: f32 = 12.;
+    pub const POPOVER_MENU_PAD: f32 = 4.;
+}
+
+/// Standard drop shadow for floating popovers and menus.
+pub fn popover_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: shadow().opacity(if is_light() { 0.35 } else { 0.45 }),
+        offset: point(px(0.), px(4.)),
+        blur_radius: px(12.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 pub fn display_font() -> SharedString {

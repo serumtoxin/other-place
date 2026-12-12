@@ -97,7 +97,6 @@ impl Sidebar {
     }
 
     fn live_index(&self, rows: Vec<LiveRow>, collapsed: bool, title: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
         let count = rows.len();
         let app_state = self.app_state.clone();
         div()
@@ -106,7 +105,7 @@ impl Sidebar {
             .flex_col()
             .size_full()
             .bg(theme::bg())
-            .border_r_1()
+            .border_r(theme::border_px())
             .border_color(theme::border())
             .child(
                 div()
@@ -114,14 +113,14 @@ impl Sidebar {
                     .items_center()
                     .h(px(44.))
                     .px_3()
-                    .border_b_1()
+                    .border_b(theme::border_px())
                     .border_color(theme::border())
                     .when(collapsed, |d| d.justify_center().px_0())
                     .when(!collapsed, |d| {
-                        d.child(mono(10.5).text_color(theme::text_dim()).child(title.to_uppercase()))
+                        d.child(widgets::mono(10.5).text_color(theme::text_dim()).child(title.to_uppercase()))
                             .child(div().flex_1())
                     })
-                    .child(mono(10.5).text_color(theme::text_muted()).child(format!("{count:02}"))),
+                    .child(widgets::mono(10.5).text_color(theme::text_muted()).child(format!("{count:02}"))),
             )
             .child(
                 div()
@@ -152,7 +151,7 @@ impl Sidebar {
                             .gap_2()
                             .px_3()
                             .py_2()
-                            .border_b_1()
+                            .border_b(theme::border_px())
                             .border_color(theme::border().opacity(0.6))
                             .cursor_pointer()
                             .hover(|st| st.bg(theme::surface_2()))
@@ -165,10 +164,10 @@ impl Sidebar {
                                         .flex_col()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(mono(12.5).text_color(theme::text()).child(widgets::fit_name_quiet(r.name.to_lowercase())))
-                                        .child(mono(10.5).text_color(theme::text_dim()).child(widgets::fit_quiet(r.game.to_lowercase()))),
+                                        .child(widgets::mono(12.5).text_color(theme::text()).child(widgets::fit_name_quiet(r.name.to_lowercase())))
+                                        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(widgets::fit_quiet(r.game.to_lowercase()))),
                                 )
-                                .child(mono(10.5).text_color(theme::text_muted()).child(widgets::format_count(r.viewers)))
+                                .child(widgets::mono(10.5).text_color(theme::text_muted()).child(widgets::format_count(r.viewers)))
                             })
                             .tooltip(move |_, cx| Tooltip::with_subtitle(tip_title.clone(), tip_body.clone(), cx))
                             .map(|d| nav::middle_click_new_tab(d, info.clone()))
@@ -177,13 +176,13 @@ impl Sidebar {
             )
             .when(!self.squeezed, |d| {
                 d.child(
-                    mono(11.)
+                    widgets::mono(11.)
                         .id("collapse")
                         .flex()
                         .items_center()
                         .h(px(34.))
                         .px_3()
-                        .border_t_1()
+                        .border_t(theme::border_px())
                         .border_color(theme::border())
                         .cursor_pointer()
                         .text_color(theme::text_dim())

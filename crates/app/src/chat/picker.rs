@@ -280,9 +280,9 @@ impl Render for EmotePicker {
             .p_2()
             .rounded(theme::radius_md())
             .bg(theme::surface_2())
-            .border_1()
+            .border(theme::border_px())
             .border_color(theme::border())
-            .shadow_lg()
+            .shadow(theme::popover_shadow())
             .child(
                 div()
                     .flex()

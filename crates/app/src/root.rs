@@ -16,6 +16,7 @@ use crate::state::AppState;
 use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
+use crate::widgets;
 
 actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette]);
 
@@ -344,7 +345,6 @@ impl Root {
 }
 
 fn colophon(route: &Route, dose: std::time::Duration, live: bool) -> impl IntoElement {
-    let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
     let path = match route {
         Route::Browse => "browse".to_string(),
         Route::Category(c) => format!("browse / {}", c.to_lowercase()),
@@ -362,33 +362,33 @@ fn colophon(route: &Route, dose: std::time::Duration, live: bool) -> impl IntoEl
         .h(px(26.))
         .px_5()
         .bg(theme::bg())
-        .border_t_1()
+        .border_t(theme::border_px())
         .border_color(theme::border())
         .child(
-            mono(10.5)
+            widgets::mono(10.5)
                 .flex()
                 .text_color(theme::text_muted())
                 .child("other")
                 .child(div().text_color(theme::accent_ink()).child("."))
                 .child("place"),
         )
-        .child(mono(10.5).min_w_0().truncate().text_color(theme::text_dim()).child(format!("— {}", crate::quotes::of_the_day(&path))))
+        .child(widgets::mono(10.5).min_w_0().truncate().text_color(theme::text_dim()).child(format!("— {}", crate::quotes::of_the_day(&path))))
         .child(div().flex_1())
-        .child(mono(10.5).flex_none().text_color(theme::text_dim()).child(if cfg!(target_os = "macos") { "⌘k terminal" } else { "ctrl+k terminal" }))
+        .child(widgets::mono(10.5).flex_none().text_color(theme::text_dim()).child(if cfg!(target_os = "macos") { "⌘k terminal" } else { "ctrl+k terminal" }))
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap_1p5()
-                .child(div().size(px(5.)).rounded_full().map(|d| if live { d.bg(theme::accent()) } else { d.border_1().border_color(theme::text_dim()) }))
-                .child(mono(10.5).text_color(if live { theme::text_muted() } else { theme::text_dim() }).child({
+                .child(div().size(px(5.)).rounded_full().map(|d| if live { d.bg(theme::accent()) } else { d.border(theme::border_px()).border_color(theme::text_dim()) }))
+                .child(widgets::mono(10.5).text_color(if live { theme::text_muted() } else { theme::text_dim() }).child({
                     let m = dose.as_secs() / 60;
                     if m < 1 { "just arrived".to_string() } else if m < 60 { format!("here · {m}m") } else { format!("here · {}h {:02}m", m / 60, m % 60) }
                 })),
         )
-        .child(mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("/ {path}")))
-        .child(mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("· {}", theme::scheme_id())))
+        .child(widgets::mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("/ {path}")))
+        .child(widgets::mono(10.5).flex_none().whitespace_nowrap().text_color(theme::text_dim()).child(format!("· {}", theme::scheme_id())))
 }
 
 fn page_turn(route: &Route) -> Option<impl IntoElement> {
@@ -520,7 +520,7 @@ impl Render for Root {
                         .cursor(gpui::CursorStyle::ResizeLeftRight)
                         .flex()
                         .justify_center()
-                        .child(div().w(px(1.)).h_full().bg(theme::border()))
+                        .child(div().w(theme::border_px()).h_full().bg(theme::border()))
                         .hover(|s| s.bg(theme::surface_2()))
                         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                             this.resizing_chat = true;
@@ -537,7 +537,7 @@ impl Render for Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::rgba(0x00000099))
+                .bg(theme::scrim_strong())
                 .occlude()
                 .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -575,7 +575,7 @@ impl Render for Root {
                         .max_w(px(1180.))
                         .h(gpui::relative(0.88))
                         .bg(theme::bg())
-                        .border(px(theme::border_w()))
+                        .border(theme::border_px())
                         .border_color(theme::border())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(AnyView::from(self.settings.clone()).cached(StyleRefinement::default().size_full()))

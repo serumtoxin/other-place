@@ -180,7 +180,7 @@ pub fn off_air(width: f32) -> impl IntoElement {
         div()
             .absolute()
             .rounded_full()
-            .border_1()
+            .border(theme::border_px())
             .border_color(theme::text_dim())
             .map(|el| {
                 let t = (phase(Duration::from_millis(3600)) + i as f32 / 3.) % 1.;

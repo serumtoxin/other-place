@@ -88,7 +88,7 @@ impl Render for PipView {
             .group("pip")
             .relative()
             .size_full()
-            .bg(gpui::black())
+            .bg(theme::video_bg())
             .child(self.player.clone())
             .child(
                 div()

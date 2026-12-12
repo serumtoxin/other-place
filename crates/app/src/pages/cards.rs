@@ -53,7 +53,7 @@ fn thumb_frame(url: String, w: f32, h: f32, group: &'static str) -> gpui::Div {
         .rounded(radius)
         .overflow_hidden()
         .bg(theme::well())
-        .border(px(theme::border_w()))
+        .border(theme::border_px())
         .border_color(theme::border())
         .group_hover(group, |s| s.border_color(theme::text()))
         .when(!url.is_empty(), |d| d.child(widgets::framed_img(url, radius, theme::border_w())))
@@ -65,10 +65,6 @@ fn thumb_inner() -> gpui::Pixels {
 
 fn corner_label(text: String) -> gpui::Div {
     widgets::media_label(text)
-}
-
-fn mono(size: f32) -> gpui::Div {
-    div().font_family(theme::mono_font()).text_size(px(size))
 }
 
 pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, uptime: String) -> gpui::AnyElement {
@@ -109,7 +105,7 @@ pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, upti
                 .child(widgets::fit_text("game", info.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(10.5)).flex_none().max_w(px(130.)).text_color(theme::text_dim())),
         )
         .child(widgets::fit_text("title", info.title.clone(), 1).font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_muted()))
-        .child(mono(10.5).text_color(theme::text_dim()).child(meta))
+        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(meta))
         .map(|d| nav::middle_click_new_tab(d, watch.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
         .into_any_element()
@@ -169,7 +165,7 @@ pub fn category_card(id: impl Into<ElementId>, name: String, box_art: String, vi
         .group("category-card")
         .child(thumb_frame(box_art, w, w * 184. / 138., "category-card"))
         .child(widgets::fit_text("name", name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(12.)).text_color(theme::text()))
-        .child(mono(10.5).text_color(theme::text_dim()).child(format!("{} watching", widgets::format_count(viewers))))
+        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(format!("{} watching", widgets::format_count(viewers))))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(target.clone())))
 }
 
@@ -206,12 +202,12 @@ pub fn header_with(
                 .min_w_0()
                 .gap_1()
                 .child(widgets::page_title(title))
-                .when(!subtitle.is_empty(), |d| d.child(mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase()))),
+                .when(!subtitle.is_empty(), |d| d.child(widgets::mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase()))),
         )
         .child(beside)
         .child(div().flex_1())
         .pb_6()
-        .border_b_1()
+        .border_b(theme::border_px())
         .border_color(theme::border())
 }
 
@@ -223,7 +219,7 @@ pub fn greeting(page: &str, line: String, subtitle: impl Into<gpui::SharedString
         .items_end()
         .gap_4()
         .pb_6()
-        .border_b_1()
+        .border_b(theme::border_px())
         .border_color(theme::border())
         .child(
             div()
@@ -232,9 +228,9 @@ pub fn greeting(page: &str, line: String, subtitle: impl Into<gpui::SharedString
                 .min_w_0()
                 .mr_auto()
                 .gap_2()
-                .child(mono(11.).text_color(theme::text_dim()).child(format!("other.place / {}", page.to_lowercase())))
+                .child(widgets::mono(11.).text_color(theme::text_dim()).child(format!("other.place / {}", page.to_lowercase())))
                 .child(widgets::display_text(line, heading_size(42.)).text_color(theme::text()))
-                .child(mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase())),
+                .child(widgets::mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase())),
         )
 }
 
@@ -263,7 +259,7 @@ pub fn social_links(id: &'static str, links: &[twitch::gql::SocialLink]) -> gpui
             .px_2p5()
             .py_1p5()
             .rounded(theme::radius_sm())
-            .border_1()
+            .border(theme::border_px())
             .border_color(theme::border())
             .bg(theme::surface_2())
             .cursor_pointer()

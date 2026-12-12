@@ -120,7 +120,7 @@ impl HistoryPage {
         let row = self.render_row(i, e, cx);
         column(
             div()
-                .when(i == 0, |d| d.border_t_1().border_color(theme::border()))
+                .when(i == 0, |d| d.border_t(theme::border_px()).border_color(theme::border()))
                 .when(last, |d| d.pb_16())
                 .child(row)
                 .into_any_element(),
@@ -166,16 +166,14 @@ impl HistoryPage {
                 .gap_4()
                 .py_3()
                 .cursor_pointer()
-                .border_b_1()
+                .border_b(theme::border_px())
                 .border_color(theme::border())
                 .hover(|s| s.bg(theme::surface_2()))
                 .when(roomy, |d| {
                     d.child(
-                        div()
+                        widgets::mono(11.)
                             .w(px(110.))
                             .flex_none()
-                            .font_family(theme::mono_font())
-                            .text_size(px(11.))
                             .text_color(theme::text_dim())
                             .child(chrono::DateTime::from_timestamp(e.watched_at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y.%m.%d").to_string()).unwrap_or_default()),
                     )
@@ -188,13 +186,13 @@ impl HistoryPage {
                         .flex_none()
                         .rounded(theme::radius_thumb())
                         .overflow_hidden()
-                        .border_1()
+                        .border(theme::border_px())
                         .border_color(theme::border())
                         .bg(theme::well())
-                        .when(!e.thumbnail.is_empty() && !ended, |d| d.child(widgets::framed_img(e.thumbnail.clone(), theme::radius_thumb(), 1.)))
+                        .when(!e.thumbnail.is_empty() && !ended, |d| d.child(widgets::framed_img(e.thumbnail.clone(), theme::radius_thumb(), theme::border_w())))
                 .when(ended, |d| {
                     d.flex().items_center().justify_center().child(
-                        div().font_family(theme::mono_font()).text_size(px(10.)).text_color(theme::text_dim()).child("off air"),
+                        widgets::mono(10.).text_color(theme::text_dim()).child("off air"),
                     )
                 })
                         .when_some(progress, |d, p| {
@@ -205,9 +203,9 @@ impl HistoryPage {
                                     .left_0()
                                     .right_0()
                                     .h(px(3.))
-                                    .rounded_b(theme::inner_radius(theme::radius_thumb(), 1.))
+                                    .rounded_b(theme::inner_radius(theme::radius_thumb(), theme::border_w()))
                                     .bg(theme::overlay())
-                                    .child(div().h_full().w(gpui::relative(p.clamp(0.0, 1.0))).rounded_bl(theme::inner_radius(theme::radius_thumb(), 1.)).bg(theme::accent())),
+                                    .child(div().h_full().w(gpui::relative(p.clamp(0.0, 1.0))).rounded_bl(theme::inner_radius(theme::radius_thumb(), theme::border_w())).bg(theme::accent())),
                             )
                         }),
                 )
@@ -353,48 +351,28 @@ impl HistoryPage {
         let (app, kind, id) = (self.app_state.clone(), e.kind, e.id.clone());
         items.push(("trash", "Remove from history".into(), Box::new(move |cx| app.update(cx, |s, cx| s.remove_history(kind, &id, cx)))));
         let items: Vec<(&'static str, String, std::rc::Rc<dyn Fn(&mut gpui::App)>)> = items.into_iter().map(|(i, l, f)| (i, l, std::rc::Rc::from(f))).collect();
-        Some(
-            gpui::deferred(
-                gpui::anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("history-menu")
-                        .occlude()
-                        .min_w(px(220.))
-                        .py_1()
-                        .rounded(theme::radius_sm())
-                        .bg(theme::surface_2())
-                        .border(px(theme::border_w()))
-                        .border_color(theme::border())
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.menu = None;
-                            cx.notify();
-                        }))
-                        .children(items.into_iter().enumerate().map(|(i, (icon_name, label, action))| {
-                            let id = gpui::ElementId::from(("history-menu-item", i));
-                            let hovered = crate::hover::is(&id);
-                            crate::hover::track(div().id(id.clone()), id)
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_1p5()
-                                .text_sm()
-                                .text_color(theme::text())
-                                .cursor_pointer()
-                                .rounded(theme::radius_sm())
-                                .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
-                                .child(widgets::icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.menu = None;
-                                    action(cx);
-                                    cx.notify();
-                                }))
-                        })),
-                ),
+        let content = div().flex().flex_col().min_w(px(220.)).children(items.into_iter().enumerate().map(|(i, (icon_name, label, action))| {
+            widgets::menu_item(
+                ("history-menu-item", i),
+                icon_name,
+                label,
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    action(cx);
+                    cx.notify();
+                }),
             )
-            .with_priority(3)
-            .into_any_element(),
+        }));
+        Some(
+            widgets::Popover::new("history-menu", content)
+                .position(pos)
+                .priority(theme::z::MENU)
+                .padding(px(theme::spacing::POPOVER_MENU_PAD))
+                .on_dismiss(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
         )
     }
 
@@ -439,10 +417,10 @@ impl HistoryPage {
                                 .flex_none()
                                 .rounded(theme::radius_thumb())
                                 .overflow_hidden()
-                                .border_1()
+                                .border(theme::border_px())
                                 .border_color(theme::border())
                                 .bg(theme::well())
-                                .when(!b.thumbnail.is_empty(), |d| d.child(widgets::framed_img(b.thumbnail.clone(), theme::radius_thumb(), 1.)))
+                                .when(!b.thumbnail.is_empty(), |d| d.child(widgets::framed_img(b.thumbnail.clone(), theme::radius_thumb(), theme::border_w())))
                                 .child(div().absolute().bottom_1().right_1().child(widgets::lcd(widgets::format_duration(b.time)))),
                         )
                         .child(
@@ -578,15 +556,14 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
         r.1 = r.1.max(e.watched_at);
     }
     let usual = rooms.into_iter().max_by_key(|(_, v)| *v).map(|(c, _)| c.to_string()).unwrap_or_else(|| "—".into());
-    let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
     let line = |label: &str, value: String| {
         div()
             .flex()
             .items_end()
             .gap_1()
-            .child(mono(11.).text_color(theme::text_muted()).child(label.to_string()))
-            .child(mono(11.).flex_1().min_w(px(12.)).overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child(".".repeat(60)))
-            .child(mono(11.).max_w(px(150.)).overflow_hidden().whitespace_nowrap().text_color(theme::text()).child(value))
+            .child(widgets::mono(11.).text_color(theme::text_muted()).child(label.to_string()))
+            .child(widgets::mono(11.).flex_1().min_w(px(12.)).overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child(".".repeat(60)))
+            .child(widgets::mono(11.).max_w(px(150.)).overflow_hidden().whitespace_nowrap().text_color(theme::text()).child(value))
     };
     div()
         .w(px(super::cards::fit_column(250.)))
@@ -595,15 +572,15 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
         .gap_1p5()
         .p_4()
         .bg(theme::surface_2())
-        .border_1()
+        .border(theme::border_px())
         .border_color(theme::border())
         .child(
             div()
                 .flex()
                 .justify_between()
                 .pb_2()
-                .child(mono(10.).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
-                .child(mono(10.).text_color(theme::text_dim()).child(format!("NO. {:04}", entries.len()))),
+                .child(widgets::mono(10.).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
+                .child(widgets::mono(10.).text_color(theme::text_dim()).child(format!("NO. {:04}", entries.len()))),
         )
         .child(line("live", count(HistoryKind::Stream).to_string()))
         .child(line("vods", count(HistoryKind::Vod).to_string()))
@@ -611,14 +588,14 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
         .child(line("usual", usual))
         .child(line("mostly", mostly))
         .child(line("last", last))
-        .child(mono(11.).mt_1().overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child("-".repeat(60)))
+        .child(widgets::mono(11.).mt_1().overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child("-".repeat(60)))
         .child(
             div()
                 .flex()
                 .justify_between()
                 .pt_1()
-                .child(mono(11.).text_color(theme::text()).child("total visits"))
-                .child(mono(11.).text_color(theme::accent_ink()).child(week.len().to_string())),
+                .child(widgets::mono(11.).text_color(theme::text()).child("total visits"))
+                .child(widgets::mono(11.).text_color(theme::accent_ink()).child(week.len().to_string())),
         )
-        .child(mono(10.).pt_1().text_color(theme::text_dim()).child("come back anytime."))
+        .child(widgets::mono(10.).pt_1().text_color(theme::text_dim()).child("come back anytime."))
 }

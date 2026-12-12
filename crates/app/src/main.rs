@@ -5,6 +5,7 @@ mod assets;
 mod ax_art;
 mod chat;
 mod clicks;
+mod components;
 mod emote_store;
 mod hover;
 mod http;

@@ -154,13 +154,13 @@ impl BrowsePage {
                     .w(px(cards::fit_column(360.)))
                     .px_3()
                     .h(px(34.))
-                    .border_1()
+                    .border(theme::border_px())
                     .border_color(theme::border())
                     .bg(theme::surface())
                     .child(widgets::icon("search").size(px(13.)).text_color(theme::text_dim()))
                     .child(text_field(&self.search, window, cx).flex_1().h(px(28.)).font_family(theme::mono_font()).text_size(px(12.5))),
             )
-            .when_some(note, |d, n| d.child(mono(12.).text_color(theme::text_dim()).child(n)))
+            .when_some(note, |d, n| d.child(widgets::mono(12.).text_color(theme::text_dim()).child(n)))
             .child(div().id("category-directory").flex().flex_wrap().gap_5().children(
                 list.into_iter().enumerate().map(|(i, g)| category_card(("dir-game", i), g.name, g.box_art, g.viewers)),
             ))
@@ -189,11 +189,11 @@ impl Render for BrowsePage {
                         .flex_col()
                         .gap_3()
                         .pb_8()
-                        .border_b_1()
+                        .border_b(theme::border_px())
                         .border_color(theme::border())
-                        .child(mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE / CATEGORIES"))
+                        .child(widgets::mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE / CATEGORIES"))
                         .child(widgets::display_text("what's on, by the room.", cards::heading_size(46.)).text_color(theme::text()))
-                        .child(mono(12.5).text_color(theme::text_muted()).child(if games_count == 0 {
+                        .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if games_count == 0 {
                             "checking what's on…".to_string()
                         } else {
                             format!("{games_count} busiest categories · search for any other")
@@ -276,9 +276,9 @@ impl Render for CategoryPage {
                         .flex_none()
                         .rounded(theme::radius_thumb())
                         .overflow_hidden()
-                        .border_1()
+                        .border(theme::border_px())
                         .border_color(theme::border())
-                        .child(widgets::framed_img(g.box_art.clone(), theme::radius_thumb(), 1.)),
+                        .child(widgets::framed_img(g.box_art.clone(), theme::radius_thumb(), theme::border_w())),
                 )
             })
             .child(
@@ -291,7 +291,7 @@ impl Render for CategoryPage {
                     .child(widgets::page_title(self.name.clone()))
                     .when_some(self.game.as_ref(), |d, g| {
                         let figures = format!("{} rooms open · {} people hanging out", self.streams.len(), widgets::format_count(g.viewers));
-                        d.child(mono(12.).min_h(px(22.)).text_color(theme::text_muted()).child(figures))
+                        d.child(widgets::mono(12.).min_h(px(22.)).text_color(theme::text_muted()).child(figures))
                     }),
             )
             .child({
@@ -330,10 +330,6 @@ impl Render for CategoryPage {
     }
 }
 
-fn mono(size: f32) -> gpui::Div {
-    div().font_family(theme::mono_font()).text_size(px(size))
-}
-
 fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>, switch: gpui::Stateful<gpui::Div>) -> gpui::Div {
     let total: u64 = streams.iter().map(|s| s.viewers).sum();
     let mut body = cards::content().child(
@@ -342,7 +338,7 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
             .items_end()
             .gap_6()
             .pb_8()
-            .border_b_1()
+            .border_b(theme::border_px())
             .border_color(theme::border())
             .child(
                 div()
@@ -350,9 +346,9 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .flex_col()
                     .min_w_0()
                     .gap_3()
-                    .child(mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE"))
+                    .child(widgets::mono(11.).text_color(theme::text_dim()).child("OTHER.PLACE / BROWSE"))
                     .child(widgets::display_text(crate::quotes::whos_around(), cards::heading_size(46.)).text_color(theme::text()))
-                    .child(mono(12.5).text_color(theme::text_muted()).child(if streams.is_empty() {
+                    .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if streams.is_empty() {
                         "checking who's in…".to_string()
                     } else {
                         format!("{} rooms open on the front page · {} people hanging out", streams.len(), widgets::format_count(total))
@@ -361,7 +357,7 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
             )
             .child(div().flex_1())
             .child(
-                mono(12.)
+                widgets::mono(12.)
                     .id("refresh-browse")
                     .cursor_pointer()
                     .text_color(theme::text_muted())
@@ -394,10 +390,10 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .h(px(plate_w * 9. / 16.))
                     .rounded(theme::radius_md())
                     .overflow_hidden()
-                    .border_1()
+                    .border(theme::border_px())
                     .border_color(theme::border())
                     .cursor_pointer()
-                    .child(widgets::framed_img(top.thumbnail.replace("440x248", "1280x720"), theme::radius_md(), 1.))
+                    .child(widgets::framed_img(top.thumbnail.replace("440x248", "1280x720"), theme::radius_md(), theme::border_w()))
                     .map(|d| nav::middle_click_new_tab(d, info.clone()))
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone()))),
             )
@@ -415,12 +411,12 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                             .items_center()
                             .gap_2()
                             .child(div().size(px(6.)).rounded_full().bg(theme::live()))
-                            .child(mono(11.).text_color(theme::text_muted()).child(format!("LIVE · {} · {}", widgets::format_count(top.viewers), widgets::uptime(&top.started_at)))),
+                            .child(widgets::mono(11.).text_color(theme::text_muted()).child(format!("LIVE · {} · {}", widgets::format_count(top.viewers), widgets::uptime(&top.started_at)))),
                     )
                     .child(widgets::display_name(&top.display_name, 40.).text_color(theme::text()))
                     .child(widgets::fit_text("hero-title", top.title.clone(), 3).font_family(theme::mono_font()).text_size(px(13.)).line_height(px(20.)).text_color(theme::text_muted()))
                     .child(
-                        mono(12.)
+                        widgets::mono(12.)
                             .id("hero-game")
                             .cursor_pointer()
                             .text_color(theme::text_dim())
@@ -436,7 +432,7 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                             .gap_5()
                             .child(button("hero-watch", "watch now", ButtonStyle::Primary, move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone()))))
                             .child(
-                                mono(12.5)
+                                widgets::mono(12.5)
                                     .id("hero-profile")
                                     .cursor_pointer()
                                     .text_color(theme::text_muted())
@@ -463,12 +459,12 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .items_center()
                     .gap(px(if roomy { 20. } else { 12. }))
                     .py_3()
-                    .border_b_1()
+                    .border_b(theme::border_px())
                     .border_color(theme::border())
                     .cursor_pointer()
                     .group("next-row")
                     .hover(|st| st.bg(theme::surface_2()))
-                    .child(mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 2)))
+                    .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 2)))
                     .child(
                         div()
                             .w(px(112.))
@@ -476,10 +472,10 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                             .flex_none()
                             .rounded(theme::radius_sm())
                             .overflow_hidden()
-                            .border_1()
+                            .border(theme::border_px())
                             .border_color(theme::border())
                             .group_hover("next-row", |st| st.border_color(theme::text()))
-                            .child(widgets::framed_img(s.thumbnail.clone(), theme::radius_sm(), 1.)),
+                            .child(widgets::framed_img(s.thumbnail.clone(), theme::radius_sm(), theme::border_w())),
                     )
                     .child(
                         div()
@@ -492,7 +488,7 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                             .child(widgets::fit_text("title", s.title.clone(), 1).font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_muted())),
                     )
                     .when(roomy, |d| d.child(widgets::fit_text("game", s.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(11.)).w(px(180.)).flex_none().text_color(theme::text_dim())))
-                    .child(mono(11.5).w(px(70.)).flex_none().flex().justify_end().text_color(theme::text_muted()).child(widgets::format_count(s.viewers)))
+                    .child(widgets::mono(11.5).w(px(70.)).flex_none().flex().justify_end().text_color(theme::text_muted()).child(widgets::format_count(s.viewers)))
                     .map(|d| nav::middle_click_new_tab(d, info.clone()))
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
             })),
@@ -513,11 +509,11 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                         .items_center()
                         .gap_4()
                         .py_2()
-                        .border_b_1()
+                        .border_b(theme::border_px())
                         .border_color(theme::border())
                         .cursor_pointer()
                         .hover(|st| st.bg(theme::surface_2()))
-                        .child(mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 1)))
+                        .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 1)))
                         .child(
                             div()
                                 .w(px(30.))
@@ -525,12 +521,12 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                                 .flex_none()
                                 .rounded(px(2.))
                                 .overflow_hidden()
-                                .border_1()
+                                .border(theme::border_px())
                                 .border_color(theme::border())
-                                .child(widgets::framed_img(g.box_art.clone(), px(2.), 1.)),
+                                .child(widgets::framed_img(g.box_art.clone(), px(2.), theme::border_w())),
                         )
                         .child(widgets::fit_text("category", g.name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(13.)).flex_1().min_w_0().text_color(theme::text()))
-                        .child(mono(11.).flex_none().text_color(theme::text_muted()).child(widgets::format_count(g.viewers)))
+                        .child(widgets::mono(11.).flex_none().text_color(theme::text_muted()).child(widgets::format_count(g.viewers)))
                         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(name.clone())))
                 }))),
         );

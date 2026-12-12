@@ -160,19 +160,12 @@ impl TopBar {
         let results_w = 420_f32.min(f32::from(window.viewport_size().width) - 180.);
 
         let results = (self.open && !self.results.is_empty()).then(|| {
-            div()
-                .id("search-results")
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            widgets::popover_surface("search-results")
                 .absolute()
-                .top(px(38.))
-                .left_0()
+                .top(px(34.))
+                .right_0()
                 .w(px(results_w))
-                .p_1()
-                .rounded(theme::radius_md())
-                .bg(theme::surface_3())
-                .border_1()
-                .border_color(theme::accent().alpha(0.6))
+                .p(px(theme::spacing::POPOVER_MENU_PAD))
                 .children(self.results.iter().enumerate().map(|(i, r)| {
                     let login = r.login.clone();
                     let watch_login = r.login.clone();
@@ -238,9 +231,8 @@ impl TopBar {
         results: Option<gpui::Stateful<gpui::Div>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let mono = |size: f32| div().font_family(theme::mono_font()).text_size(px(size));
         let link = |id: &'static str, label: &'static str, active: bool, req: NavRequest| {
-            div()
+            widgets::mono(12.5)
                 .id(id)
                 .flex()
                 .flex_col()
@@ -248,8 +240,6 @@ impl TopBar {
                 .gap(px(5.))
                 .pt(px(9.))
                 .cursor_pointer()
-                .font_family(theme::mono_font())
-                .text_size(px(12.5))
                 .text_color(if active { theme::text() } else { theme::text_muted() })
                 .hover(|s| s.text_color(theme::text()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -272,7 +262,7 @@ impl TopBar {
             .pl(px(left_pad(chrome)))
             .pr(px(if buttons.is_some() { 0. } else { 20. }))
             .bg(theme::bg())
-            .border_b_1()
+            .border_b(theme::border_px())
             .border_color(theme::border())
             .map(window_drag_area)
             .child(
@@ -290,7 +280,7 @@ impl TopBar {
                     })
                     .when(fit.wordmark, |d| {
                         d.child(
-                            mono(14.)
+                            widgets::mono(14.)
                                 .flex()
                                 .text_color(theme::text())
                                 .child("other")
@@ -299,7 +289,7 @@ impl TopBar {
                         )
                     }),
             )
-            .when(fit.separator && !searching, |d| d.child(div().w(px(1.)).h(px(18.)).bg(theme::border())))
+            .when(fit.separator && !searching, |d| d.child(div().w(theme::border_px()).h(px(18.)).bg(theme::border())))
             .when(!searching, |d| {
                 d.child(
                     div()
@@ -314,7 +304,7 @@ impl TopBar {
                         .child(link("nav-settings", "settings", false, NavRequest::Settings)),
                 )
                 .child(
-                    mono(12.5)
+                    widgets::mono(12.5)
                         .id("back")
                         .cursor_pointer()
                         .text_color(if self.can_go_back { theme::text_muted() } else { theme::text_dim().opacity(0.5) })
@@ -349,7 +339,7 @@ impl TopBar {
                     .relative()
                     .when(searching, |d| d.flex_1().min_w_0())
                     .child(
-                        div()
+                        widgets::mono(12.5)
                             .id("search-box")
                             .flex()
                             .items_center()
@@ -357,20 +347,18 @@ impl TopBar {
                             .when_some(fit.search, |d, w| d.w(px(w)))
                             .when(searching, |d| d.w_full())
                             .h(px(26.))
-                            .border_b_1()
+                            .border_b(theme::border_px())
                             .border_color(if focused { theme::accent() } else { theme::border() })
-                            .font_family(theme::mono_font())
-                            .text_size(px(12.5))
                             .text_color(theme::text())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(div().text_color(if focused { theme::accent_ink() } else { theme::text_dim() }).child("/"))
                             .child(div().flex_1().child(self.search.clone())),
                     )
-                    .children(results.map(|r| gpui::deferred(r.top(px(34.)).right_0().left_auto()).with_priority(5)))
+                    .children(results.map(|r| gpui::deferred(r).with_priority(theme::z::MENU)))
                     .into_any_element(),
             })
             .child(
-                mono(12.5)
+                widgets::mono(12.5)
                     .id("toggle-chat-panel")
                     .flex()
                     .flex_none()
@@ -380,15 +368,15 @@ impl TopBar {
                     .text_color(if visible { theme::text() } else { theme::text_muted() })
                     .hover(|s| s.text_color(theme::text()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(div().size(px(6.)).rounded_full().border_1().border_color(theme::text_muted()).when(visible, |d| d.bg(theme::text()).border_color(theme::text())))
+                    .child(div().size(px(6.)).rounded_full().border(theme::border_px()).border_color(theme::text_muted()).when(visible, |d| d.bg(theme::text()).border_color(theme::text())))
                     .child("chat")
                     .on_click(|_, _, cx| nav::navigate(cx, NavRequest::ToggleChat)),
             )
-            .when(fit.clock, |d| d.child(mono(12.).flex_none().text_color(theme::text_dim()).child(clock)))
+            .when(fit.clock, |d| d.child(widgets::mono(12.).flex_none().text_color(theme::text_dim()).child(clock)))
             .child(match me {
                 Some(me) => {
                     let login = me.login.clone();
-                    mono(12.5)
+                    widgets::mono(12.5)
                         .id("my-profile")
                         .flex()
                         .flex_none()
@@ -407,7 +395,7 @@ impl TopBar {
                         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone())))
                         .into_any_element()
                 }
-                None => mono(12.5)
+                None => widgets::mono(12.5)
                     .id("signin")
                     .flex_none()
                     .cursor_pointer()
@@ -527,7 +515,7 @@ fn left_pad(chrome: Chrome) -> f32 {
 }
 
 const WIN_BUTTON_WIDTH: f32 = 46.;
-const CSD_BUTTON: f32 = 30.;
+const CSD_BUTTON: f32 = theme::spacing::CONTROL_H;
 const CSD_BUTTON_GAP: f32 = 4.;
 const CSD_BUTTONS_PAD: f32 = 8.;
 

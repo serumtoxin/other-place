@@ -557,7 +557,7 @@ impl ChatDock {
                             .tooltip(move |_, cx| widgets::Tooltip::with_subtitle(tip.clone(), name.clone(), cx))
                     })
                     .child(
-                        div().max_w(px(140.)).font_family(theme::mono_font()).text_size(px(11.)).child(if pinned {
+                        widgets::mono(11.).max_w(px(140.)).child(if pinned {
                             widgets::fit_name_quiet(label.to_lowercase()).into_any_element()
                         } else {
                             widgets::fit_name("chat-tab-name", label.to_lowercase()).into_any_element()
@@ -593,7 +593,7 @@ impl ChatDock {
             .p_1()
             .when(grip > 0., |d| d.pr(px(grip)))
             .bg(theme::chat_surface())
-            .border_b_1()
+            .border_b(theme::border_px())
             .border_color(theme::border())
             .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
             .child(
@@ -609,54 +609,50 @@ impl ChatDock {
             return None;
         }
         let label = self.tabs(cx).get(ix - 1).map(|t| t.label()).unwrap_or_default();
-        let item = |id: &'static str, icon_name: &'static str, text: &'static str| {
-            let hovered = crate::hover::is(&id.into());
-            crate::hover::track(div().id(id), id.into())
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1p5()
-                .text_sm()
-                .text_color(theme::text())
-                .cursor_pointer()
-                .rounded(theme::radius_sm())
-                .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
-                .child(icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
-                .child(text)
-        };
         Some(
-            gpui::deferred(
-                gpui::anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("chat-tab-menu")
-                        .occlude()
-                        .w(px(180.))
-                        .py_1()
-                        .rounded(theme::radius_sm())
-                        .bg(theme::surface_2())
-                        .border(px(theme::border_w()))
-                        .border_color(theme::border())
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.menu = None;
-                            cx.notify();
-                        }))
-                        .child(item("tab-edit", "settings", "Edit tab…").on_click(cx.listener(move |this, _, window, cx| {
+            widgets::Popover::new(
+                "chat-tab-menu",
+                div()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .child(widgets::menu_item(
+                        "tab-edit",
+                        "settings",
+                        "Edit tab…",
+                        cx.listener(move |this, _, window, cx| {
                             this.start_edit(ix, pos, window, cx);
-                        })))
-                        .child(item("tab-rename", "note", "Rename").on_click(cx.listener(move |this, _, window, cx| {
+                        }),
+                    ))
+                    .child(widgets::menu_item(
+                        "tab-rename",
+                        "note",
+                        "Rename",
+                        cx.listener(move |this, _, window, cx| {
                             this.menu = None;
                             this.start_rename(ix, label.clone(), window, cx);
-                        })))
-                        .when(ix > 0, |d| {
-                            d.child(item("tab-close", "x", "Close tab").on_click(cx.listener(move |this, _, _, cx| {
+                        }),
+                    ))
+                    .when(ix > 0, |d| {
+                        d.child(widgets::menu_item(
+                            "tab-close",
+                            "x",
+                            "Close tab",
+                            cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 this.close_tab(ix, cx);
-                            })))
-                        }),
-                ),
+                            }),
+                        ))
+                    }),
             )
-            .with_priority(3)
+            .position(pos)
+            .priority(theme::z::MENU)
+            .width(px(180.))
+            .no_padding()
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }))
             .into_any_element(),
         )
     }
@@ -668,60 +664,53 @@ impl ChatDock {
         };
         let label = self.tabs(cx).iter().find(|t| t.id == tab_id).map(|t| t.label()).unwrap_or_default();
         let field_label = |text: &'static str| {
-            div().font_family(theme::mono_font()).text_size(px(10.)).text_color(theme::text_muted()).child(text)
+            widgets::mono(10.).text_color(theme::text_muted()).child(text)
         };
         Some(
-            gpui::deferred(
-                gpui::anchored().position(position).snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("chat-tab-edit")
-                        .occlude()
-                        .w(px(320.))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_3()
-                        .rounded(theme::radius_sm())
-                        .bg(theme::surface_2())
-                        .border(px(theme::border_w()))
-                        .border_color(theme::border())
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.editing = None;
-                            cx.notify();
-                        }))
-                        .child(widgets::section_title("Edit chat tab"))
-                        .child(div().text_xs().text_color(theme::text_dim()).child(format!("Editing {label}")))
-                        .child(field_label("CHANNELS"))
-                        .child(text_field(&channels, window, cx).h(px(30.)).px_3())
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if invalid { theme::live() } else { theme::text_dim() })
-                                .child(if invalid {
-                                    "Enter at least one channel."
-                                } else {
-                                    "Separate channels with commas, spaces, or +. One channel opens its chat; several combine them into one list."
-                                }),
-                        )
-                        .child(field_label("TAB NAME (OPTIONAL)"))
-                        .child(text_field(&name, window, cx).h(px(30.)).px_3())
-                        .child(div().text_xs().text_color(theme::text_dim()).child("Leave the name empty to use the channel names."))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(widgets::button("chat-tab-edit-cancel", "Cancel", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
-                                    this.editing = None;
-                                    cx.notify();
-                                })))
-                                .child(widgets::button("chat-tab-edit-save", "Save", widgets::ButtonStyle::Primary, cx.listener(move |this, _, window, cx| {
-                                    this.save_edit(tab_id, window, cx);
-                                }))),
-                        ),
-                ),
+            widgets::Popover::new(
+                "chat-tab-edit",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(widgets::section_title("Edit chat tab"))
+                    .child(div().text_xs().text_color(theme::text_dim()).child(format!("Editing {label}")))
+                    .child(field_label("CHANNELS"))
+                    .child(text_field(&channels, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if invalid { theme::live() } else { theme::text_dim() })
+                            .child(if invalid {
+                                "Enter at least one channel."
+                            } else {
+                                "Separate channels with commas, spaces, or +. One channel opens its chat; several combine them into one list."
+                            }),
+                    )
+                    .child(field_label("TAB NAME (OPTIONAL)"))
+                    .child(text_field(&name, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
+                    .child(div().text_xs().text_color(theme::text_dim()).child("Leave the name empty to use the channel names."))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(widgets::button("chat-tab-edit-cancel", "Cancel", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                                this.editing = None;
+                                cx.notify();
+                            })))
+                            .child(widgets::button("chat-tab-edit-save", "Save", widgets::ButtonStyle::Primary, cx.listener(move |this, _, window, cx| {
+                                this.save_edit(tab_id, window, cx);
+                            }))),
+                    ),
             )
-            .with_priority(3)
+            .position(position)
+            .priority(theme::z::MENU)
+            .width(px(320.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.editing = None;
+                cx.notify();
+            }))
             .into_any_element(),
         )
     }
@@ -755,21 +744,13 @@ impl ChatDock {
             cx.notify();
         });
         Some(
-            div()
-                .id("chat-add-tab")
-                .occlude()
+            widgets::popover_surface("chat-add-tab")
                 .absolute()
                 .top(px(36.))
                 .left_1()
                 .right_1()
-                .flex()
-                .flex_col()
                 .gap_2()
-                .p_3()
-                .rounded(theme::radius_sm())
-                .bg(theme::surface_2())
-                .border(px(theme::border_w()))
-                .border_color(theme::border())
+                .p(px(theme::spacing::POPOVER_PAD))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     crate::clicks::dismissed("dock-add");
                     this.adding = None;
@@ -777,7 +758,7 @@ impl ChatDock {
                     cx.notify();
                 }))
                 .child(widgets::section_title("New chat tab"))
-                .child(text_field(&input, window, cx).h(px(30.)).px_3())
+                .child(text_field(&input, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
                 .when(searching && results.is_empty(), |d| {
                     d.child(div().text_xs().text_color(theme::text_dim()).child(if loading {
                         "Searching Twitch…"

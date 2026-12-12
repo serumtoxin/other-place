@@ -747,7 +747,7 @@ pub fn text_field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui:
         .px_3()
         .rounded(theme::radius_sm())
         .bg(theme::well())
-        .border(px(theme::border_w()))
+        .border(theme::border_px())
         .border_color(if focused { theme::accent() } else { theme::border() })
         .text_sm()
         .text_color(theme::text())
