@@ -604,13 +604,15 @@ pub fn run_live(ctx: &SourceCtx, opts: &LiveOptions) -> Result<()> {
                 continue;
             }
         };
-        let was_showing_ad = adblocker.status.showing_ad;
+        let was_serving_main = adblocker.serving_main_live();
+        let was_all_ad_laden = adblocker.status.all_backups_ad_laden;
         let text = adblocker.process(&ctx.client, text);
         ctx.shared.set_ad_status(adblocker.status.clone());
-        if was_showing_ad && !adblocker.status.showing_ad {
-            log::info!("ad break over, rejoining the live edge");
+        if (!was_serving_main && adblocker.serving_main_live())
+            || (was_all_ad_laden && !adblocker.status.all_backups_ad_laden)
+        {
+            log::info!("rejoining the live edge");
             first = true;
-            last_pdt = None;
         }
         let playlist = hls::parse_media(&text, &variant.url);
         let mut segments: Vec<&hls::Segment> = playlist
@@ -618,7 +620,7 @@ pub fn run_live(ctx: &SourceCtx, opts: &LiveOptions) -> Result<()> {
             .iter()
             .filter(|s| (opts.low_latency || !s.prefetch) && !(opts.adblock && s.fmp4 && !s.is_live_content()))
             .collect();
-        if first {
+        if first && !segments.is_empty() {
             let complete: Vec<usize> = segments
                 .iter()
                 .enumerate()

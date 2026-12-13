@@ -2,15 +2,33 @@
 //! (MIT License, Copyright (c) 2020-present TwitchAdSolutions Contributors;
 //! the full text is in `THIRD-PARTY.md`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
-use crate::access::{self, AccessToken};
+use crate::access::{self, AccessToken, TokenError};
 use crate::hls::{self, Variant};
 
-pub const AD_SIGNIFIER: &str = "stitched";
-pub const BACKUP_PLAYER_TYPES: [&str; 3] = ["embed", "popout", "autoplay"];
-pub const FALLBACK_PLAYER_TYPE: &str = "embed";
+pub const AD_SIGNIFIERS: &[&str] = &[
+    "stitched-ad",
+    "EXT-X-CUE-OUT",
+    "twitch-stitched",
+    "EXT-X-DATERANGE:CLASS=\"twitch-maf-ad\"",
+    "EXT-X-DATERANGE:CLASS=\"twitch-trigger\"",
+];
+pub const BACKUP_PLAYER_TYPES: [&str; 4] = ["site", "popout", "mobile_web", "embed"];
+pub const FALLBACK_PLAYER_TYPE: &str = "site";
 pub const FORCE_ACCESS_TOKEN_PLAYER_TYPE: &str = "popout";
+
+const WHOLE_BREAK_SESSION_TYPES: [&str; 2] = ["autoplay", "picture-by-picture"];
+const BACKUP_SESSION_MAX_AD_AGE: Duration = Duration::from_secs(60);
+const FRESH_PROBE_INTERVAL: Duration = Duration::from_secs(15);
+const COLD_START_WINDOW: Duration = Duration::from_secs(90);
+const FAILED_BACKUP_LOCKOUT: Duration = Duration::from_secs(5);
+const AD_END_MAX_WAIT: Duration = Duration::from_secs(12);
+const SIGNED_OUT_FAILURE_LIMIT: u32 = 3;
+const MAIN_LIVE_MARKER_MIN_LIVE: usize = 4;
+const BACKUP_LIVE_MARKER_MIN_LIVE: usize = 2;
+const CLEAN_POLLS_TO_END_BREAK: u32 = 3;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AdStatus {
@@ -19,6 +37,158 @@ pub struct AdStatus {
     pub backup_player_type: Option<String>,
     pub stripping_segments: bool,
     pub stripped_segments: u32,
+    pub all_backups_ad_laden: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackupCandidate {
+    pub raw: &'static str,
+    pub player_type: &'static str,
+    pub platform: &'static str,
+    pub has_platform_suffix: bool,
+}
+
+pub fn parse_backup_candidate(candidate: &'static str) -> BackupCandidate {
+    if let Some((prefix, suffix)) = candidate.rsplit_once('-') {
+        if !prefix.is_empty() {
+            let platform = match suffix.to_ascii_lowercase().as_str() {
+                "ps4" => Some("ps4"),
+                "ps5" => Some("ps5"),
+                "android" => Some("android"),
+                "ios" => Some("ios"),
+                "web" => Some("web"),
+                _ => None,
+            };
+            if let Some(platform) = platform {
+                return BackupCandidate {
+                    raw: candidate,
+                    player_type: prefix,
+                    platform,
+                    has_platform_suffix: true,
+                };
+            }
+        }
+    }
+    BackupCandidate {
+        raw: candidate,
+        player_type: candidate,
+        platform: if candidate == "autoplay" { "android" } else { "web" },
+        has_platform_suffix: false,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct TargetVariant {
+    resolution: String,
+    frame_rate: Option<f32>,
+    group: String,
+    codecs: String,
+}
+
+#[derive(Default)]
+struct BackupSessionCache {
+    masters: HashMap<&'static str, String>,
+    ad_since: HashMap<&'static str, Instant>,
+    replaced_at: HashMap<&'static str, Instant>,
+}
+
+enum MasterFetchResult {
+    Ok(String),
+    Unusable(String),
+    Transient(String),
+}
+
+trait BackupFetcher {
+    fn fetch_master(
+        &mut self,
+        channel: &str,
+        usher_params: &[(String, String)],
+        device_id: &str,
+        candidate: BackupCandidate,
+        auth: &[access::PlaybackAuth],
+        signed_out: bool,
+    ) -> MasterFetchResult;
+
+    fn fetch_media(&mut self, url: &str) -> Option<String>;
+}
+
+struct ReqwestFetcher<'a> {
+    client: &'a reqwest::blocking::Client,
+}
+
+impl BackupFetcher for ReqwestFetcher<'_> {
+    fn fetch_master(
+        &mut self,
+        channel: &str,
+        usher_params: &[(String, String)],
+        device_id: &str,
+        candidate: BackupCandidate,
+        auth: &[access::PlaybackAuth],
+        signed_out: bool,
+    ) -> MasterFetchResult {
+        let auth_slice = if signed_out { &[] } else { auth };
+        let token: AccessToken = match access::fetch_backup_access_token(
+            self.client,
+            device_id,
+            channel,
+            candidate.player_type,
+            candidate.platform,
+            auth_slice,
+        ) {
+            Ok(t) => t,
+            Err(TokenError::MissingToken) => {
+                return MasterFetchResult::Unusable(format!("no token for {}", candidate.raw));
+            }
+            Err(TokenError::Http(code)) => {
+                return MasterFetchResult::Transient(format!("token HTTP {code} for {}", candidate.raw));
+            }
+            Err(TokenError::Transport(e)) => {
+                return MasterFetchResult::Transient(format!("token error for {}: {e}", candidate.raw));
+            }
+        };
+        let play_session = signed_out.then(access::random_play_session_id);
+        let pt_override = candidate.has_platform_suffix.then_some(candidate.player_type);
+        let url = access::live_backup_master_url(
+            channel,
+            usher_params,
+            &token,
+            play_session.as_deref(),
+            pt_override,
+        );
+        let resp = match self.client.get(url).send() {
+            Ok(r) => r,
+            Err(e) => return MasterFetchResult::Transient(format!("usher error for {}: {e}", candidate.raw)),
+        };
+        let status = resp.status();
+        if status.is_success() {
+            match resp.text() {
+                Ok(text) => MasterFetchResult::Ok(text),
+                Err(e) => MasterFetchResult::Transient(format!("usher body error for {}: {e}", candidate.raw)),
+            }
+        } else if status.is_client_error() {
+            MasterFetchResult::Unusable(format!("usher HTTP {} for {}", status.as_u16(), candidate.raw))
+        } else {
+            MasterFetchResult::Transient(format!("usher HTTP {} for {}", status.as_u16(), candidate.raw))
+        }
+    }
+
+    fn fetch_media(&mut self, url: &str) -> Option<String> {
+        self.client
+            .get(url)
+            .send()
+            .ok()
+            .filter(|r| r.status().is_success())
+            .and_then(|r| r.text().ok())
+    }
+}
+
+struct FoundBackup {
+    player_type: &'static str,
+    m3u8: String,
+    clean: bool,
+    signed_out: bool,
+    switched_login: bool,
+    committed_after_own_ads: Option<Duration>,
 }
 
 pub struct AdBlocker {
@@ -26,9 +196,42 @@ pub struct AdBlocker {
     channel: String,
     usher_params: Vec<(String, String)>,
     device_id: String,
+    signed_out_device_id: String,
     auth: Vec<access::PlaybackAuth>,
-    target: Option<(String, Option<f32>)>,
-    backup_master_cache: HashMap<&'static str, String>,
+    target: Option<TargetVariant>,
+    created_at: Instant,
+
+    sessions: BackupSessionCache,
+    parked_sessions: Option<BackupSessionCache>,
+    failed_backups: HashMap<(bool, &'static str), Instant>,
+
+    signed_in_backup_fallback: bool,
+    signed_out_backup_failures: u32,
+    signed_in_backup_mode: bool,
+    backup_login_mode_at_break_start: bool,
+    backup_login_won_at_once: bool,
+
+    ad_break_started_at: Option<Instant>,
+    pending_ad_end_at: Option<Instant>,
+    clean_playlist_count: u32,
+    last_fresh_probe_at: Option<Instant>,
+    last_poll_had_ads: bool,
+
+    active_backup_player_type: Option<&'static str>,
+    active_backup_signed_out: Option<bool>,
+    active_backup_was_clean: bool,
+    pinned_backup_player_type: Option<&'static str>,
+    last_break_pbp_won: bool,
+
+    logged_backup_ads: HashSet<&'static str>,
+    logged_signed_in_backup_ads: HashSet<&'static str>,
+    logged_live_marker_main: bool,
+    logged_live_marker_backup: bool,
+    logged_site_ps4: bool,
+    logged_login_switch: bool,
+    logged_login_kept: bool,
+    logged_login_won: bool,
+
     pub status: AdStatus,
 }
 
@@ -40,36 +243,127 @@ impl AdBlocker {
         device_id: String,
         auth: Vec<access::PlaybackAuth>,
     ) -> Self {
+        Self::new_at(enabled, channel, usher_params, device_id, auth, Instant::now())
+    }
+
+    fn new_at(
+        enabled: bool,
+        channel: &str,
+        usher_params: Vec<(String, String)>,
+        device_id: String,
+        auth: Vec<access::PlaybackAuth>,
+        now: Instant,
+    ) -> Self {
         Self {
             enabled,
             channel: channel.to_string(),
             usher_params,
             device_id,
+            signed_out_device_id: access::random_device_id(),
             auth,
             target: None,
-            backup_master_cache: HashMap::new(),
+            created_at: now,
+            sessions: BackupSessionCache::default(),
+            parked_sessions: None,
+            failed_backups: HashMap::new(),
+            signed_in_backup_fallback: false,
+            signed_out_backup_failures: 0,
+            signed_in_backup_mode: false,
+            backup_login_mode_at_break_start: false,
+            backup_login_won_at_once: false,
+            ad_break_started_at: None,
+            pending_ad_end_at: None,
+            clean_playlist_count: 0,
+            last_fresh_probe_at: None,
+            last_poll_had_ads: false,
+            active_backup_player_type: None,
+            active_backup_signed_out: None,
+            active_backup_was_clean: false,
+            pinned_backup_player_type: None,
+            last_break_pbp_won: false,
+            logged_backup_ads: HashSet::new(),
+            logged_signed_in_backup_ads: HashSet::new(),
+            logged_live_marker_main: false,
+            logged_live_marker_backup: false,
+            logged_site_ps4: false,
+            logged_login_switch: false,
+            logged_login_kept: false,
+            logged_login_won: false,
             status: AdStatus::default(),
         }
     }
 
     pub fn set_target_variant(&mut self, variant: &Variant) {
-        self.target = variant
-            .resolution_string()
-            .map(|r| (r, variant.frame_rate));
+        self.target = variant.resolution_string().map(|resolution| TargetVariant {
+            resolution,
+            frame_rate: variant.frame_rate,
+            group: variant.group.clone(),
+            codecs: variant.codecs.clone(),
+        });
+    }
+
+    pub fn serving_main_live(&self) -> bool {
+        !self.last_poll_had_ads
     }
 
     pub fn process(&mut self, client: &reqwest::blocking::Client, text: String) -> String {
+        let mut fetcher = ReqwestFetcher { client };
+        self.process_with(&mut fetcher, text, Instant::now())
+    }
+
+    fn process_with<F: BackupFetcher>(&mut self, fetcher: &mut F, text: String, now: Instant) -> String {
         if !self.enabled {
+            self.last_poll_had_ads = false;
             return text;
         }
-        let has_ads = text.contains(AD_SIGNIFIER);
-        if !has_ads {
-            if self.status.showing_ad {
-                log::info!("finished blocking ads");
+
+        let raw_ad_tags = has_ad_tags(&text);
+        let mut have_ad_tags = raw_ad_tags;
+        let mut ended_by_live_marker = false;
+        if raw_ad_tags {
+            let (over, trailing) = get_live_marker_ad_over(&text, MAIN_LIVE_MARKER_MIN_LIVE);
+            if over {
+                have_ad_tags = false;
+                ended_by_live_marker = true;
+                if !self.logged_live_marker_main {
+                    self.logged_live_marker_main = true;
+                    log::info!(
+                        "main playlist marked live after last ad ({trailing} trailing live segments) — ending break early"
+                    );
+                }
             }
-            self.status = AdStatus::default();
-            return text;
         }
+        if !ended_by_live_marker {
+            self.logged_live_marker_main = false;
+        }
+
+        if !have_ad_tags {
+            self.last_poll_had_ads = false;
+            let clean_text = if raw_ad_tags { strip_held_ad_segments(&text) } else { text };
+            if self.status.showing_ad {
+                let pending_since = *self.pending_ad_end_at.get_or_insert(now);
+                self.clean_playlist_count += 1;
+                let has_live_segments = clean_text.contains(",live");
+                let slow_path_ready = now.saturating_duration_since(pending_since) >= AD_END_MAX_WAIT;
+                self.status.all_backups_ad_laden = false;
+                self.status.stripping_segments = false;
+                if self.clean_playlist_count >= CLEAN_POLLS_TO_END_BREAK
+                    || !has_live_segments
+                    || slow_path_ready
+                {
+                    self.finish_ad_break(now);
+                }
+            }
+            return clean_text;
+        }
+
+        self.last_poll_had_ads = true;
+        if let Some(pending_since) = self.pending_ad_end_at {
+            if now.saturating_duration_since(pending_since) >= AD_END_MAX_WAIT {
+                self.pending_ad_end_at = None;
+            }
+        }
+        self.clean_playlist_count = 0;
 
         self.status.is_midroll = text.contains("\"MIDROLL\"") || text.contains("\"midroll\"");
         if !self.status.showing_ad {
@@ -78,92 +372,617 @@ impl AdBlocker {
                 if self.status.is_midroll { "midroll" } else { "preroll" }
             );
             self.status.showing_ad = true;
+            self.status.all_backups_ad_laden = false;
+            self.ad_break_started_at = Some(now);
+            self.backup_login_mode_at_break_start = self.signed_in_backup_mode;
+            self.backup_login_won_at_once = false;
         }
 
         let mut result = text;
-        if let Some((player_type, backup)) = self.find_backup(client) {
-            if self.status.backup_player_type.as_deref() != Some(player_type) {
-                log::info!("blocking ads using backup player type '{player_type}'");
+        if let Some(found) = self.find_backup(fetcher, now) {
+            let backup_changed = self.active_backup_player_type != Some(found.player_type)
+                || self.active_backup_signed_out != Some(found.signed_out);
+
+            self.active_backup_was_clean = found.clean;
+            self.status.all_backups_ad_laden = !found.clean;
+            self.status.backup_player_type = Some(found.player_type.to_string());
+
+            if found.switched_login && found.clean {
+                self.backup_login_won_at_once = found.committed_after_own_ads.is_none();
+                if !self.logged_login_won {
+                    self.logged_login_won = true;
+                    let won_kind = if self.signed_in_backup_mode { "signed-in" } else { "signed-out" };
+                    if let Some(ad_age) = found.committed_after_own_ads {
+                        log::info!(
+                            "{won_kind} backup '{}' turned clean after {}s of ads — using for this break only",
+                            found.player_type,
+                            ad_age.as_secs()
+                        );
+                    } else {
+                        log::info!(
+                            "{won_kind} backup '{}' is clean — starting future breaks {won_kind}",
+                            found.player_type
+                        );
+                    }
+                }
             }
-            self.status.backup_player_type = Some(player_type.to_string());
-            result = backup;
+
+            if backup_changed {
+                self.active_backup_player_type = Some(found.player_type);
+                self.active_backup_signed_out = Some(found.signed_out);
+                let token_note = if found.signed_out { "signed-out" } else { "signed-in" };
+                if found.clean {
+                    log::info!(
+                        "blocking ads using backup '{}' ({token_note})",
+                        found.player_type
+                    );
+                    let candidate = parse_backup_candidate(found.player_type);
+                    if found.player_type != "site-PS4" {
+                        self.last_break_pbp_won = found.player_type == "picture-by-picture";
+                    }
+                    if found.player_type != "autoplay"
+                        && found.player_type != "picture-by-picture"
+                        && !candidate.has_platform_suffix
+                    {
+                        self.pinned_backup_player_type = Some(found.player_type);
+                    }
+                } else {
+                    log::info!(
+                        "all backups carry ads — holding on '{}' and stripping ad segments ({token_note})",
+                        found.player_type
+                    );
+                }
+            }
+            result = found.m3u8;
+        } else {
+            self.status.all_backups_ad_laden = true;
+            self.active_backup_was_clean = false;
         }
         strip_ad_segments(&result, &mut self.status)
     }
 
-    fn find_backup(&mut self, client: &reqwest::blocking::Client) -> Option<(&'static str, String)> {
-        let (resolution, frame_rate) = self.target.clone()?;
-        let mut fallback: Option<String> = None;
-        for (index, player_type) in BACKUP_PLAYER_TYPES.iter().copied().enumerate() {
-            for attempt in 0..2 {
-                let mut fresh = false;
-                let master = match self.backup_master_cache.get(player_type) {
-                    Some(m) => m.clone(),
-                    None => {
-                        fresh = true;
-                        match self.fetch_backup_master(client, player_type) {
-                            Some(m) => {
-                                self.backup_master_cache.insert(player_type, m.clone());
-                                m
-                            }
-                            None => break,
-                        }
-                    }
-                };
-                let variants = hls::parse_master(&master, "https://usher.ttvnw.net/");
-                if let Some(url) = closest_variant(&variants, &resolution, frame_rate) {
-                    if let Some(m3u8) = client
-                        .get(&url)
-                        .send()
-                        .ok()
-                        .filter(|r| r.status().is_success())
-                        .and_then(|r| r.text().ok())
-                    {
-                        if player_type == FALLBACK_PLAYER_TYPE {
-                            fallback = Some(m3u8.clone());
-                        }
-                        let last = index == BACKUP_PLAYER_TYPES.len() - 1;
-                        if !m3u8.contains(AD_SIGNIFIER) || (fallback.is_none() && last) {
-                            return Some((player_type, m3u8));
-                        }
-                    }
-                }
-                self.backup_master_cache.remove(player_type);
-                if fresh || attempt == 1 {
-                    break;
+    fn finish_ad_break(&mut self, now: Instant) {
+        let dur = self
+            .ad_break_started_at
+            .map(|s| now.saturating_duration_since(s).as_secs_f32())
+            .unwrap_or(0.0);
+        log::info!("finished blocking ads ({dur:.1}s)");
+
+        if self.signed_in_backup_mode != self.backup_login_mode_at_break_start
+            && !self.backup_login_won_at_once
+        {
+            self.switch_backup_login();
+        }
+
+        let ad_types: Vec<&'static str> = self.sessions.ad_since.keys().copied().collect();
+        for pt in ad_types {
+            self.sessions.masters.remove(pt);
+        }
+        self.sessions.ad_since.clear();
+        self.sessions.replaced_at.clear();
+        self.parked_sessions = None;
+        self.failed_backups.clear();
+        self.ad_break_started_at = None;
+        self.pending_ad_end_at = None;
+        self.clean_playlist_count = 0;
+        self.active_backup_player_type = None;
+        self.active_backup_signed_out = None;
+        self.active_backup_was_clean = false;
+        self.logged_backup_ads.clear();
+        self.logged_signed_in_backup_ads.clear();
+        self.logged_live_marker_main = false;
+        self.logged_live_marker_backup = false;
+        self.logged_site_ps4 = false;
+        self.logged_login_switch = false;
+        self.logged_login_kept = false;
+        self.logged_login_won = false;
+        self.status = AdStatus::default();
+    }
+
+    fn use_signed_out_backup_token(&self) -> bool {
+        self.auth.is_empty() || (!self.signed_in_backup_fallback && !self.signed_in_backup_mode)
+    }
+
+    fn may_try_other_backup_login(&self) -> bool {
+        !self.auth.is_empty() && !self.signed_in_backup_fallback
+    }
+
+    fn switch_backup_login(&mut self) -> bool {
+        let parked = self.parked_sessions.take().unwrap_or_default();
+        let prev = std::mem::replace(&mut self.sessions, parked);
+        self.parked_sessions = Some(prev);
+        self.signed_in_backup_mode = !self.signed_in_backup_mode;
+        self.signed_in_backup_mode
+    }
+
+    fn note_signed_out_backup_result(&mut self, usable: bool, reason: &str) -> bool {
+        if self.auth.is_empty() || !self.use_signed_out_backup_token() {
+            return false;
+        }
+        if usable {
+            self.signed_out_backup_failures = 0;
+            return false;
+        }
+        self.signed_out_backup_failures += 1;
+        if self.signed_out_backup_failures < SIGNED_OUT_FAILURE_LIMIT {
+            return false;
+        }
+        self.signed_in_backup_fallback = true;
+        self.sessions = BackupSessionCache::default();
+        log::info!(
+            "signed-out backups failed {} times in a row ({reason}) — falling back to signed-in backups",
+            self.signed_out_backup_failures
+        );
+        true
+    }
+
+    fn should_keep_ad_laden_session(&self, player_type: &str, now: Instant) -> bool {
+        let ad_since = self.sessions.ad_since.get(player_type).copied().unwrap_or(now);
+        if now.saturating_duration_since(ad_since) < BACKUP_SESSION_MAX_AD_AGE {
+            return true;
+        }
+        if let Some(break_start) = self.ad_break_started_at {
+            if ad_since < break_start {
+                return false;
+            }
+        }
+        let cold_start = now.saturating_duration_since(self.created_at) < COLD_START_WINDOW;
+        if self.status.is_midroll && !cold_start && WHOLE_BREAK_SESSION_TYPES.contains(&player_type) {
+            return true;
+        }
+        self.last_fresh_probe_at
+            .is_some_and(|t| now.saturating_duration_since(t) < FRESH_PROBE_INTERVAL)
+    }
+
+    /// Helli24 vaft low-quality-first probe order:
+    /// 1. `site-PS4` on prerolls / cold-start (within 90s of opening the stream)
+    /// 2. `autoplay` (360p) first so ad breaks switch smoothly to lower quality without stalling
+    /// 3. `picture-by-picture` (360p) right after `autoplay` if it won the prior break
+    /// 4. `site-android` (Android app), then web types (`site`, `popout`, `mobile_web`, `embed`),
+    ///    then `picture-by-picture`, then `picture-by-picture-android`
+    /// 5. Move types already seen with ads this break to the back; keep an active clean backup first.
+    fn build_candidate_order(&mut self, now: Instant) -> Vec<&'static str> {
+        let mut order: Vec<&'static str> = Vec::with_capacity(9);
+        order.extend_from_slice(&BACKUP_PLAYER_TYPES);
+        order.push("autoplay");
+        order.push("picture-by-picture");
+
+        if let Some(pinned) = self.pinned_backup_player_type {
+            if let Some(idx) = order.iter().position(|&t| t == pinned) {
+                if idx > 0 {
+                    order.remove(idx);
+                    order.insert(0, pinned);
                 }
             }
         }
-        fallback.map(|m| (FALLBACK_PLAYER_TYPE, m))
+
+        // LowQualityFirst: try 360p autoplay before full-quality web backups.
+        if let Some(idx) = order.iter().position(|&t| t == "autoplay") {
+            if idx > 0 {
+                order.remove(idx);
+                order.insert(0, "autoplay");
+            }
+        }
+
+        // If picture-by-picture won the previous break, try it right after autoplay.
+        if self.last_break_pbp_won {
+            if let Some(pbp_idx) = order.iter().position(|&t| t == "picture-by-picture") {
+                let target_idx = order
+                    .iter()
+                    .position(|&t| t == "autoplay")
+                    .map(|i| i + 1)
+                    .unwrap_or(0);
+                if pbp_idx > target_idx {
+                    order.remove(pbp_idx);
+                    order.insert(target_idx, "picture-by-picture");
+                }
+            }
+        }
+
+        // Android backups: site-android after autoplay (and promoted pbp), picture-by-picture-android last.
+        let mut android_idx = order
+            .iter()
+            .position(|&t| t == "autoplay")
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        if order.get(android_idx) == Some(&"picture-by-picture") {
+            android_idx += 1;
+        }
+        order.insert(android_idx, "site-android");
+        order.push("picture-by-picture-android");
+
+        // On prerolls or cold-start ads (within 90s), try site-PS4 first.
+        let cold_start = !self.status.is_midroll
+            || now.saturating_duration_since(self.created_at) < COLD_START_WINDOW;
+        if cold_start {
+            order.insert(0, "site-PS4");
+            if !self.logged_site_ps4 {
+                self.logged_site_ps4 = true;
+                log::info!(
+                    "trying site-PS4 first ({})",
+                    if self.status.is_midroll { "within 90s of stream start" } else { "preroll" }
+                );
+            }
+        }
+
+        // Contamination reorder: try untried types before ones already seen with ads this break.
+        if !self.logged_backup_ads.is_empty() {
+            let (contam, clean): (Vec<_>, Vec<_>) =
+                order.into_iter().partition(|t| self.logged_backup_ads.contains(t));
+            order = clean;
+            order.extend(contam);
+        }
+
+        // Keep an active clean backup at index 0 so we stay on it while it stays clean.
+        if let Some(active) = self.active_backup_player_type.filter(|_| self.active_backup_was_clean) {
+            if let Some(idx) = order.iter().position(|&t| t == active) {
+                if idx > 0 {
+                    order.remove(idx);
+                    order.insert(0, active);
+                }
+            }
+        }
+
+        order
     }
 
-    fn fetch_backup_master(
-        &self,
-        client: &reqwest::blocking::Client,
-        player_type: &str,
-    ) -> Option<String> {
-        let token: AccessToken =
-            access::live_access_token(client, &self.device_id, &self.channel, player_type, &self.auth).ok()?;
-        let url = access::live_master_url(&self.channel, &self.usher_params, &token);
-        let resp = client.get(url).send().ok()?;
-        if !resp.status().is_success() {
-            return None;
+    fn find_backup<F: BackupFetcher>(&mut self, fetcher: &mut F, now: Instant) -> Option<FoundBackup> {
+        let target = self.target.clone()?;
+        let candidates = self.build_candidate_order(now);
+
+        let mut last_resort_type: Option<&'static str> = None;
+        let mut last_resort_m3u8: Option<String> = None;
+        let mut active_resort_m3u8: Option<String> = None;
+        let mut fallback_m3u8: Option<String> = None;
+
+        let mut login_switched = false;
+        let mut fallback_restarted = false;
+        let mut home_resort: Option<(Option<&'static str>, Option<String>, Option<String>)> = None;
+
+        let mut idx = 0;
+        while idx <= candidates.len() {
+            if idx == candidates.len() {
+                if login_switched || !self.may_try_other_backup_login() {
+                    break;
+                }
+                home_resort = Some((
+                    last_resort_type.take(),
+                    last_resort_m3u8.take(),
+                    active_resort_m3u8.take(),
+                ));
+                let now_signed_in = self.switch_backup_login();
+                login_switched = true;
+                if !self.logged_login_switch {
+                    self.logged_login_switch = true;
+                    log::info!(
+                        "no clean {} backup — trying {} backups",
+                        if now_signed_in { "signed-out" } else { "signed-in" },
+                        if now_signed_in { "signed-in" } else { "signed-out" }
+                    );
+                }
+                idx = 0;
+                continue;
+            }
+
+            let player_type = candidates[idx];
+            idx += 1;
+
+            let candidate = parse_backup_candidate(player_type);
+            let backup_signed_out = self.use_signed_out_backup_token();
+            if let Some(&failed_at) = self.failed_backups.get(&(backup_signed_out, player_type)) {
+                if now.saturating_duration_since(failed_at) < FAILED_BACKUP_LOCKOUT {
+                    continue;
+                }
+            }
+
+            let mut keep_ad_laden_session = false;
+            let mut switched_to_fallback = false;
+            for _attempt in 0..2 {
+                let backup_signed_out = self.use_signed_out_backup_token();
+                let mut is_fresh = false;
+                let master = match self.sessions.masters.get(player_type) {
+                    Some(m) => m.clone(),
+                    None => {
+                        is_fresh = true;
+                        let device_id = if backup_signed_out {
+                            self.signed_out_device_id.as_str()
+                        } else {
+                            self.device_id.as_str()
+                        };
+                        match fetcher.fetch_master(
+                            &self.channel,
+                            &self.usher_params,
+                            device_id,
+                            candidate,
+                            &self.auth,
+                            backup_signed_out,
+                        ) {
+                            MasterFetchResult::Ok(m) => {
+                                self.sessions.masters.insert(player_type, m.clone());
+                                self.sessions.ad_since.remove(player_type);
+                                m
+                            }
+                            MasterFetchResult::Unusable(reason) => {
+                                log::debug!("backup master unusable ({reason})");
+                                self.failed_backups.insert((backup_signed_out, player_type), now);
+                                if backup_signed_out
+                                    && self.note_signed_out_backup_result(false, &reason)
+                                {
+                                    switched_to_fallback = true;
+                                }
+                                break;
+                            }
+                            MasterFetchResult::Transient(reason) => {
+                                log::debug!("backup master failed ({reason})");
+                                self.failed_backups.insert((backup_signed_out, player_type), now);
+                                break;
+                            }
+                        }
+                    }
+                };
+
+                let variants = hls::parse_master(&master, "https://usher.ttvnw.net/");
+                if let Some(url) = closest_variant(&variants, &target, candidate.has_platform_suffix) {
+                    if let Some(m3u8) = fetcher.fetch_media(&url) {
+                        let usable = m3u8.contains("#EXTINF");
+                        if is_fresh
+                            && backup_signed_out
+                            && self.note_signed_out_backup_result(
+                                usable,
+                                &format!("no segments in {player_type}"),
+                            )
+                        {
+                            switched_to_fallback = true;
+                            break;
+                        }
+                        if usable {
+                            let m3u8_has_ads = backup_playlist_has_ads(&m3u8);
+                            if !m3u8_has_ads && has_ad_tags(&m3u8) && !self.logged_live_marker_backup {
+                                self.logged_live_marker_backup = true;
+                                log::info!("backup '{player_type}' is past its ad (marked live)");
+                            }
+                            if player_type == FALLBACK_PLAYER_TYPE {
+                                fallback_m3u8 = Some(m3u8.clone());
+                            }
+                            self.sessions.replaced_at.remove(player_type);
+                            if !m3u8_has_ads {
+                                let committed_after_own_ads = self
+                                    .sessions
+                                    .ad_since
+                                    .remove(player_type)
+                                    .map(|t| now.saturating_duration_since(t));
+                                return Some(FoundBackup {
+                                    player_type,
+                                    m3u8,
+                                    clean: true,
+                                    signed_out: backup_signed_out,
+                                    switched_login: login_switched,
+                                    committed_after_own_ads,
+                                });
+                            }
+
+                            self.sessions.ad_since.entry(player_type).or_insert(now);
+                            if self.signed_in_backup_mode {
+                                self.logged_backup_ads.insert(player_type);
+                                if self.logged_signed_in_backup_ads.insert(player_type) {
+                                    log::info!("backup '{player_type}' (signed in) also has ads");
+                                }
+                            } else if self.logged_backup_ads.insert(player_type) {
+                                log::info!("backup '{player_type}' also has ads");
+                            }
+
+                            if player_type != "picture-by-picture"
+                                && player_type != "picture-by-picture-android"
+                            {
+                                last_resort_type = Some(player_type);
+                                last_resort_m3u8 = Some(m3u8.clone());
+                                if self.active_backup_player_type == Some(player_type) {
+                                    active_resort_m3u8 = Some(m3u8);
+                                }
+                            }
+
+                            if self.should_keep_ad_laden_session(player_type, now) {
+                                keep_ad_laden_session = true;
+                            } else {
+                                self.sessions.replaced_at.insert(player_type, now);
+                                self.last_fresh_probe_at = Some(now);
+                            }
+                        }
+                    }
+                }
+
+                if keep_ad_laden_session {
+                    break;
+                }
+                self.sessions.masters.remove(player_type);
+                if is_fresh {
+                    break;
+                }
+            }
+
+            if switched_to_fallback && !fallback_restarted {
+                fallback_restarted = true;
+                idx = 0;
+            }
         }
-        resp.text().ok()
+
+        if login_switched {
+            let back_to_signed_in = self.switch_backup_login();
+            if let Some((ht, hm, ha)) = home_resort {
+                last_resort_type = ht;
+                last_resort_m3u8 = hm;
+                active_resort_m3u8 = ha;
+            }
+            if !self.logged_login_kept {
+                self.logged_login_kept = true;
+                log::info!(
+                    "{} backups have ads too — staying {}",
+                    if back_to_signed_in { "signed-out" } else { "signed-in" },
+                    if back_to_signed_in { "signed-in" } else { "signed-out" }
+                );
+            }
+        }
+
+        let signed_out = self.use_signed_out_backup_token();
+        if let (Some(pt), Some(m3u8)) = (self.active_backup_player_type, active_resort_m3u8) {
+            return Some(FoundBackup {
+                player_type: pt,
+                m3u8,
+                clean: false,
+                signed_out,
+                switched_login: false,
+                committed_after_own_ads: None,
+            });
+        }
+        if let (Some(pt), Some(m3u8)) = (last_resort_type, last_resort_m3u8) {
+            return Some(FoundBackup {
+                player_type: pt,
+                m3u8,
+                clean: false,
+                signed_out,
+                switched_login: false,
+                committed_after_own_ads: None,
+            });
+        }
+        if let Some(m3u8) = fallback_m3u8 {
+            if !self.logged_backup_ads.contains(FALLBACK_PLAYER_TYPE) {
+                return Some(FoundBackup {
+                    player_type: FALLBACK_PLAYER_TYPE,
+                    m3u8,
+                    clean: false,
+                    signed_out,
+                    switched_login: false,
+                    committed_after_own_ads: None,
+                });
+            }
+        }
+        None
     }
 }
 
-fn closest_variant(variants: &[Variant], resolution: &str, frame_rate: Option<f32>) -> Option<String> {
+pub fn has_ad_tags(text: &str) -> bool {
+    AD_SIGNIFIERS.iter().any(|s| text.contains(s))
+}
+
+pub fn get_live_resume_secs(text: &str) -> Option<f64> {
+    let mut last_ad_start: Option<f64> = None;
+    let mut live_starts: Vec<f64> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.starts_with("#EXT-X-DATERANGE") {
+            continue;
+        }
+        let attrs = hls::parse_attributes(line);
+        let Some(start) = attrs.get("START-DATE").and_then(|s| hls::parse_iso8601(s)) else {
+            continue;
+        };
+        if !start.is_finite() {
+            continue;
+        }
+        match attrs.get("CLASS").map(String::as_str) {
+            Some("twitch-stream-source") => {
+                if attrs.get("STREAM-SOURCE").map(String::as_str) == Some("live") {
+                    live_starts.push(start);
+                }
+            }
+            Some("twitch-stitched-ad") => {
+                if attrs
+                    .get("DURATION")
+                    .and_then(|d| d.parse::<f64>().ok())
+                    .is_some_and(f64::is_finite)
+                {
+                    last_ad_start = Some(last_ad_start.map_or(start, |prev| prev.max(start)));
+                }
+            }
+            _ => {}
+        }
+    }
+    let last_ad = last_ad_start?;
+    live_starts
+        .into_iter()
+        .filter(|&ls| ls > last_ad)
+        .min_by(|a, b| a.total_cmp(b))
+}
+
+pub fn get_live_marker_ad_over(text: &str, min_trailing_live: usize) -> (bool, usize) {
+    if get_live_resume_secs(text).is_none() {
+        return (false, 0);
+    }
+    let mut trailing_live = 0usize;
+    for line in text.lines().rev() {
+        let line = line.trim();
+        if !line.starts_with("#EXTINF") {
+            continue;
+        }
+        if !line.contains(",live") {
+            break;
+        }
+        trailing_live += 1;
+    }
+    (trailing_live >= min_trailing_live, trailing_live)
+}
+
+pub fn backup_playlist_has_ads(text: &str) -> bool {
+    if !has_ad_tags(text) {
+        return false;
+    }
+    !get_live_marker_ad_over(text, BACKUP_LIVE_MARKER_MIN_LIVE).0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodecFamily {
+    Avc,
+    Hevc,
+    Av1,
+    Unknown,
+}
+
+fn video_codec_family(codecs: &str) -> CodecFamily {
+    for part in codecs.split(',') {
+        let p = part.trim().to_ascii_lowercase();
+        if p.starts_with("avc") || p.starts_with("h264") {
+            return CodecFamily::Avc;
+        }
+        if p.starts_with("hev") || p.starts_with("hvc") {
+            return CodecFamily::Hevc;
+        }
+        if p.starts_with("av0") {
+            return CodecFamily::Av1;
+        }
+    }
+    CodecFamily::Unknown
+}
+
+fn closest_variant(variants: &[Variant], target: &TargetVariant, same_codec_only: bool) -> Option<String> {
     let parse = |r: &str| -> Option<(u64, u64)> {
         let (w, h) = r.split_once('x')?;
         Some((w.parse().ok()?, h.parse().ok()?))
     };
-    let (tw, th) = parse(resolution)?;
+    let (tw, th) = parse(&target.resolution)?;
     let target_px = tw * th;
+    let target_family = if same_codec_only {
+        video_codec_family(&target.codecs)
+    } else {
+        CodecFamily::Unknown
+    };
+
     let mut matched: Option<&Variant> = None;
+    let mut group_match: Option<&Variant> = None;
+    let mut closest: Option<(&Variant, u64)> = None;
+
     for v in variants {
-        if v.resolution_string().as_deref() == Some(resolution) {
-            let fr_match = match (v.frame_rate, frame_rate) {
+        let Some((w, h)) = v.resolution else { continue };
+        if target_family != CodecFamily::Unknown {
+            let fam = video_codec_family(&v.codecs);
+            if fam != CodecFamily::Unknown && fam != target_family {
+                continue;
+            }
+        }
+        if same_codec_only && group_match.is_none() && !target.group.is_empty() && v.group == target.group {
+            group_match = Some(v);
+        }
+        if v.resolution_string().as_deref() == Some(target.resolution.as_str()) {
+            let fr_match = match (v.frame_rate, target.frame_rate) {
                 (Some(a), Some(b)) => (a - b).abs() < 1.0,
                 _ => false,
             };
@@ -174,15 +993,42 @@ fn closest_variant(variants: &[Variant], resolution: &str, frame_rate: Option<f3
                 matched = Some(v);
             }
         }
+        let diff = (w as u64 * h as u64).abs_diff(target_px);
+        if closest.is_none_or(|(_, best)| diff < best) {
+            closest = Some((v, diff));
+        }
     }
     if let Some(v) = matched {
         return Some(v.url.clone());
     }
-    variants
-        .iter()
-        .filter_map(|v| v.resolution.map(|(w, h)| (v, (w as u64 * h as u64).abs_diff(target_px))))
-        .min_by_key(|(_, d)| *d)
-        .map(|(v, _)| v.url.clone())
+    if same_codec_only {
+        if let Some(v) = group_match {
+            return Some(v.url.clone());
+        }
+        if closest.is_none() {
+            return closest_variant(variants, target, false);
+        }
+    }
+    closest.map(|(v, _)| v.url.clone())
+}
+
+pub fn strip_held_ad_segments(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.starts_with("#EXTINF") && !line.contains(",live") && i + 1 < lines.len() {
+            if out.last().is_some_and(|l| l.starts_with("#EXT-X-PROGRAM-DATE-TIME:")) {
+                out.pop();
+            }
+            i += 2;
+            continue;
+        }
+        out.push(line);
+        i += 1;
+    }
+    out.join("\n")
 }
 
 pub fn strip_ad_segments(text: &str, status: &mut AdStatus) -> String {
@@ -193,12 +1039,15 @@ pub fn strip_ad_segments(text: &str, status: &mut AdStatus) -> String {
     while i < lines.len() {
         let line = lines[i];
         if line.starts_with("#EXTINF") && !line.contains(",live") && i + 1 < lines.len() {
+            if out.last().is_some_and(|l| l.starts_with("#EXT-X-PROGRAM-DATE-TIME:")) {
+                out.pop();
+            }
             stripped = true;
             status.stripped_segments += 1;
             i += 2;
             continue;
         }
-        if line.contains(AD_SIGNIFIER) {
+        if has_ad_tags(line) {
             stripped = true;
         }
         out.push(line);
@@ -217,6 +1066,102 @@ pub fn strip_ad_segments(text: &str, status: &mut AdStatus) -> String {
 mod tests {
     use super::*;
 
+    fn clean_media(tag: &str) -> String {
+        format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,live\nhttps://cdn.example/{tag}-1.ts\n")
+    }
+
+    fn ad_media(midroll: bool, tag: &str) -> String {
+        let roll = if midroll { "\"MIDROLL\"" } else { "\"PREROLL\"" };
+        format!(
+            "#EXTM3U\n#EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\",START-DATE=\"2026-12-13T12:00:00.000Z\",DURATION=30.0,X-TV-TWITCH-AD-ROLL-TYPE={roll}\n#EXTINF:2.000,Amazon|123\nhttps://cdn.example/{tag}-ad.ts\n"
+        )
+    }
+
+    fn live_marker_over_media(trailing_live: usize) -> String {
+        let mut s = String::from(
+            "#EXTM3U\n\
+#EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\",START-DATE=\"2026-12-13T12:00:00.000Z\",DURATION=30.0\n\
+#EXT-X-DATERANGE:ID=\"src-live\",CLASS=\"twitch-stream-source\",START-DATE=\"2026-12-13T12:00:30.000Z\",STREAM-SOURCE=\"live\"\n\
+#EXT-X-PROGRAM-DATE-TIME:2026-12-13T12:00:28.000Z\n\
+#EXTINF:2.000,Amazon|123\n\
+https://cdn.example/held-ad.ts\n",
+        );
+        for i in 0..trailing_live {
+            s.push_str(&format!(
+                "#EXT-X-PROGRAM-DATE-TIME:2026-12-13T12:00:{:02}.000Z\n#EXTINF:2.000,live\nhttps://cdn.example/live-{i}.ts\n",
+                30 + i * 2
+            ));
+        }
+        s.push_str("#EXT-X-TWITCH-PREFETCH:https://cdn.example/prefetch.ts\n");
+        s
+    }
+
+    fn target_1080() -> Variant {
+        Variant {
+            name: "1080p60".into(),
+            group: "chunked".into(),
+            url: "https://cdn.example/main.m3u8".into(),
+            bandwidth: 6_000_000,
+            resolution: Some((1920, 1080)),
+            frame_rate: Some(60.0),
+            codecs: "avc1.64002A,mp4a.40.2".into(),
+        }
+    }
+
+    fn sample_auth() -> Vec<access::PlaybackAuth> {
+        vec![access::PlaybackAuth {
+            client_id: access::WEB_CLIENT_ID.into(),
+            token: "secret-oauth-token".into(),
+        }]
+    }
+
+    #[derive(Default)]
+    struct MockFetcher {
+        master_calls: Vec<(&'static str, &'static str, bool, String)>,
+        media_calls: Vec<String>,
+        master_handler: Option<Box<dyn FnMut(BackupCandidate, bool) -> MasterFetchResult>>,
+        media_handler: Option<Box<dyn FnMut(&str) -> Option<String>>>,
+    }
+
+    impl BackupFetcher for MockFetcher {
+        fn fetch_master(
+            &mut self,
+            _channel: &str,
+            _usher_params: &[(String, String)],
+            device_id: &str,
+            candidate: BackupCandidate,
+            _auth: &[access::PlaybackAuth],
+            signed_out: bool,
+        ) -> MasterFetchResult {
+            self.master_calls
+                .push((candidate.raw, candidate.platform, signed_out, device_id.to_string()));
+            if let Some(h) = self.master_handler.as_mut() {
+                return h(candidate, signed_out);
+            }
+            let url = format!(
+                "https://mock/{}/{}/stream.m3u8",
+                if signed_out { "out" } else { "in" },
+                candidate.raw
+            );
+            let res = if candidate.raw == "autoplay" || candidate.raw.starts_with("picture-by-picture") {
+                "640x360"
+            } else {
+                "1920x1080"
+            };
+            MasterFetchResult::Ok(format!(
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION={res},CODECS=\"avc1.64002A,mp4a.40.2\",VIDEO=\"chunked\",FRAME-RATE=30.000\n{url}\n"
+            ))
+        }
+
+        fn fetch_media(&mut self, url: &str) -> Option<String> {
+            self.media_calls.push(url.to_string());
+            if let Some(h) = self.media_handler.as_mut() {
+                return h(url);
+            }
+            Some(clean_media("default"))
+        }
+    }
+
     #[test]
     fn strips_ads() {
         let text = "#EXTM3U\n#EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\"\n#EXTINF:2.000,Amazon|123\nhttps://a/ad.ts\n#EXTINF:2.000,live\nhttps://a/1.ts\n#EXT-X-TWITCH-PREFETCH:https://a/2.ts";
@@ -226,5 +1171,189 @@ mod tests {
         assert!(out.contains("1.ts"));
         assert!(!out.contains("PREFETCH"));
         assert!(status.stripping_segments);
+    }
+
+    #[test]
+    fn midroll_tries_360p_autoplay_first() {
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), sample_auth(), t0);
+        ab.set_target_variant(&target_1080());
+
+        let mut fetcher = MockFetcher::default();
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t0 + Duration::from_secs(120));
+        assert_eq!(ab.status.backup_player_type.as_deref(), Some("autoplay"));
+        assert_eq!(fetcher.master_calls.len(), 1);
+        assert_eq!(fetcher.master_calls[0].0, "autoplay");
+        assert!(fetcher.master_calls[0].2); // signed-out
+        assert_ne!(fetcher.master_calls[0].3, "main-dev");
+    }
+
+    #[test]
+    fn preroll_tries_site_ps4_then_autoplay() {
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), sample_auth(), t0);
+        ab.set_target_variant(&target_1080());
+
+        let mut fetcher = MockFetcher {
+            media_handler: Some(Box::new(|url| {
+                if url.contains("/out/autoplay/") {
+                    Some(clean_media("360p"))
+                } else {
+                    Some(ad_media(false, "ad"))
+                }
+            })),
+            ..Default::default()
+        };
+
+        let out = ab.process_with(&mut fetcher, ad_media(false, "main"), t0 + Duration::from_secs(2));
+        assert!(out.contains("360p-1.ts"));
+        assert_eq!(ab.status.backup_player_type.as_deref(), Some("autoplay"));
+        assert_eq!(fetcher.master_calls[0].0, "site-PS4");
+        assert_eq!(fetcher.master_calls[1].0, "autoplay");
+    }
+
+    #[test]
+    fn signed_out_failures_fall_back_to_signed_in() {
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), sample_auth(), t0);
+        ab.set_target_variant(&target_1080());
+
+        let mut fetcher = MockFetcher {
+            master_handler: Some(Box::new(|cand, signed_out| {
+                if signed_out {
+                    MasterFetchResult::Unusable(format!("usher HTTP 403 for {}", cand.raw))
+                } else {
+                    MasterFetchResult::Ok(
+                        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.64002A,mp4a.40.2\"\nhttps://mock/in/ok.m3u8\n".into(),
+                    )
+                }
+            })),
+            ..Default::default()
+        };
+
+        let out = ab.process_with(&mut fetcher, ad_media(true, "main"), t0 + Duration::from_secs(120));
+        assert!(out.contains("default-1.ts"));
+        assert!(ab.signed_in_backup_fallback);
+        assert_eq!(fetcher.master_calls.iter().filter(|c| c.2).count(), 3);
+        assert_eq!(fetcher.master_calls.iter().filter(|c| !c.2).count(), 1);
+    }
+
+    #[test]
+    fn switch_backup_login_keeps_only_when_clean_at_once() {
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), sample_auth(), t0);
+        ab.set_target_variant(&target_1080());
+
+        let signed_in_ready = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = signed_in_ready.clone();
+        let mut fetcher = MockFetcher {
+            media_handler: Some(Box::new(move |url| {
+                if url.contains("/in/autoplay/") && flag.get() {
+                    Some(clean_media("in-auto"))
+                } else {
+                    Some(ad_media(true, "ad"))
+                }
+            })),
+            ..Default::default()
+        };
+
+        // Poll 1: every signed-out and signed-in backup has ads.
+        let t1 = t0 + Duration::from_secs(120);
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1);
+        assert!(!ab.signed_in_backup_mode);
+        assert!(ab.status.all_backups_ad_laden);
+
+        // Poll 2 (20s later): signed-in autoplay finishes its own ad -> used for this break only.
+        signed_in_ready.set(true);
+        let out = ab.process_with(&mut fetcher, ad_media(true, "main"), t1 + Duration::from_secs(20));
+        assert!(out.contains("in-auto-1.ts"));
+        assert!(ab.signed_in_backup_mode);
+        assert!(!ab.backup_login_won_at_once);
+
+        // End break -> reverts to signed-out for next break.
+        for i in 1..=3 {
+            let _ = ab.process_with(&mut fetcher, clean_media("main"), t1 + Duration::from_secs(30 + i * 2));
+        }
+        assert!(!ab.status.showing_ad);
+        assert!(!ab.signed_in_backup_mode);
+    }
+
+    #[test]
+    fn keeps_ad_laden_sessions_and_staggers_replacements() {
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), vec![], t0);
+        ab.set_target_variant(&target_1080());
+
+        let mut fetcher = MockFetcher {
+            media_handler: Some(Box::new(|_| Some(ad_media(true, "ad")))),
+            ..Default::default()
+        };
+
+        let t1 = t0 + Duration::from_secs(120);
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1);
+        let initial = fetcher.master_calls.len();
+        assert_eq!(initial, 8);
+
+        // Within 60s: keep all sessions (0 new token fetches).
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1 + Duration::from_secs(30));
+        assert_eq!(fetcher.master_calls.len(), initial);
+
+        // Past 60s: autoplay & picture-by-picture stay kept; only 1 other session replaced.
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1 + Duration::from_secs(61));
+        assert_eq!(fetcher.master_calls.len(), initial + 1);
+        assert_ne!(fetcher.master_calls.last().unwrap().0, "autoplay");
+
+        // Within 15s of replacement: no more replacements.
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1 + Duration::from_secs(70));
+        assert_eq!(fetcher.master_calls.len(), initial + 1);
+
+        // After 15s: 1 more replacement.
+        let _ = ab.process_with(&mut fetcher, ad_media(true, "main"), t1 + Duration::from_secs(77));
+        assert_eq!(fetcher.master_calls.len(), initial + 2);
+    }
+
+    #[test]
+    fn live_marker_ends_main_and_backup_ads_early() {
+        assert!(!backup_playlist_has_ads(&live_marker_over_media(2)));
+        assert!(backup_playlist_has_ads(&live_marker_over_media(1)));
+
+        let t0 = Instant::now();
+        let mut ab = AdBlocker::new_at(true, "ch", vec![], "main-dev".into(), vec![], t0);
+        ab.set_target_variant(&target_1080());
+        let mut fetcher = MockFetcher::default();
+
+        let _ = ab.process_with(&mut fetcher, ad_media(false, "main"), t0 + Duration::from_secs(2));
+        assert!(ab.status.showing_ad);
+
+        let out = ab.process_with(&mut fetcher, live_marker_over_media(4), t0 + Duration::from_secs(10));
+        assert!(!out.contains("held-ad.ts"));
+        assert!(out.contains("live-0.ts"));
+        assert!(ab.serving_main_live());
+
+        let _ = ab.process_with(&mut fetcher, live_marker_over_media(4), t0 + Duration::from_secs(12));
+        let _ = ab.process_with(&mut fetcher, live_marker_over_media(4), t0 + Duration::from_secs(14));
+        assert!(!ab.status.showing_ad);
+    }
+
+    #[test]
+    fn platform_backup_skips_incompatible_codec_family() {
+        let master = "\
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS=\"hvc1.1.6.L123.B0,mp4a.40.2\",VIDEO=\"chunked\",FRAME-RATE=60.000
+https://cdn.example/1080-hevc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1280x720,CODECS=\"avc1.640020,mp4a.40.2\",VIDEO=\"chunked\",FRAME-RATE=60.000
+https://cdn.example/720-avc.m3u8
+";
+        let variants = hls::parse_master(master, "https://usher.ttvnw.net/");
+        let target = TargetVariant {
+            resolution: "1920x1080".into(),
+            frame_rate: Some(60.0),
+            group: "chunked".into(),
+            codecs: "avc1.64002A,mp4a.40.2".into(),
+        };
+        assert_eq!(
+            closest_variant(&variants, &target, true).as_deref(),
+            Some("https://cdn.example/720-avc.m3u8")
+        );
     }
 }

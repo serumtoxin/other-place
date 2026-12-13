@@ -53,10 +53,14 @@ pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
     if !detailed {
         return Some(widgets::pill("Ad blocked", theme::marker()));
     }
-    let label = match (&ads.backup_player_type, ads.stripping_segments) {
-        (Some(pt), _) => format!("Ad blocked (using {pt} stream)"),
-        (None, true) => "Ad blocked (skipping ad segments)".to_string(),
-        _ => "Blocking ad…".to_string(),
+    let label = if ads.all_backups_ad_laden {
+        "Blocking ad (all backups have ads, waiting…)".to_string()
+    } else {
+        match (&ads.backup_player_type, ads.stripping_segments) {
+            (Some(pt), _) => format!("Ad blocked (using {pt} stream)"),
+            (None, true) => "Ad blocked (skipping ad segments)".to_string(),
+            _ => "Blocking ad…".to_string(),
+        }
     };
     Some(
         div()
