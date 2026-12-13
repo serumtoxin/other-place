@@ -321,6 +321,12 @@ impl Render for Notifier {
                                     cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         if can_install {
+                                            this.set_update_progress(
+                                                id,
+                                                format!("Updating to {}…", update.label),
+                                                "Starting download…".into(),
+                                                cx,
+                                            );
                                             crate::updates::start_install(update.clone(), id, cx);
                                         } else {
                                             cx.open_url(&update.html_url);
@@ -356,8 +362,14 @@ impl Render for Notifier {
                                     ("toast-update-retry", id),
                                     "Retry",
                                     widgets::ButtonStyle::Primary,
-                                    cx.listener(move |_, _, _, cx| {
+                                    cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
+                                        this.set_update_progress(
+                                            id,
+                                            format!("Updating to {}…", update_retry.label),
+                                            "Starting download…".into(),
+                                            cx,
+                                        );
                                         crate::updates::start_install(update_retry.clone(), id, cx);
                                     }),
                                 ))

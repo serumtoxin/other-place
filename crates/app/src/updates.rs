@@ -171,11 +171,18 @@ pub fn start_install(update: AvailableUpdate, toast_id: u64, cx: &mut App) {
         return;
     }
 
-    Notifier::global(cx).update(cx, |n, cx| {
-        n.set_update_progress(toast_id, format!("Updating to {}…", update.label), "Starting download…".into(), cx);
-    });
-
     cx.spawn(async move |cx: &mut AsyncApp| {
+        let _ = cx.update(|cx| {
+            Notifier::global(cx).update(cx, |n, cx| {
+                n.set_update_progress(
+                    toast_id,
+                    format!("Updating to {}…", update.label),
+                    "Starting download…".into(),
+                    cx,
+                );
+            });
+        });
+
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
         let progress_cx = cx.clone();
         let label_for_progress = update.label.clone();
