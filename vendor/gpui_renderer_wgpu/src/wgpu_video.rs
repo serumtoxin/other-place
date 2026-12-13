@@ -232,27 +232,29 @@ impl VideoFrames {
     }
 
     /// Before the frame's render pass: ensures every picture in `surfaces` is
-    /// imported, uploads its uniform params, and records Vulkan acquire barriers.
+    /// imported, uploads its uniform params, and returns a raw Vulkan command
+    /// buffer carrying the acquire barriers (separate from the wgpu render
+    /// encoder, since wgpu 31 forbids mixing raw HAL and wgpu encoding on one
+    /// `CommandEncoder`).
     pub(crate) fn prepare(
         &mut self,
         queue: &wgpu::Queue,
         surface_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
-        encoder: &mut wgpu::CommandEncoder,
         surfaces: &[PaintSurface],
-    ) {
+    ) -> Option<wgpu::CommandBuffer> {
         self.this_frame.clear();
         self.frame_draws.clear();
         self.extra_draws.clear();
         if surfaces.is_empty() {
-            return;
+            return None;
         }
         let Some(support) = self.support else {
             if !self.failed {
                 log::warn!("can't draw decoded video from the GPU (dmabuf import isn't supported); asking for copies");
                 self.failed = true;
             }
-            return;
+            return None;
         };
 
         let mut images_to_acquire: Vec<vk::Image> = Vec::with_capacity(surfaces.len() * 2);
@@ -308,21 +310,28 @@ impl VideoFrames {
             }
         }
 
-        if !images_to_acquire.is_empty() {
-            record_barriers(
-                &self.device,
-                encoder,
-                &images_to_acquire,
-                support.producer_queue_family,
-                support.queue_family,
-                vk::ImageLayout::GENERAL,
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
-                vk::AccessFlags::empty(),
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
-                vk::AccessFlags::SHADER_READ,
-            );
+        if images_to_acquire.is_empty() {
+            return None;
         }
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("video_acquire_encoder"),
+            });
+        record_barriers(
+            &self.device,
+            &mut encoder,
+            &images_to_acquire,
+            support.producer_queue_family,
+            support.queue_family,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags::TOP_OF_PIPE,
+            vk::AccessFlags::empty(),
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::AccessFlags::SHADER_READ,
+        );
+        Some(encoder.finish())
     }
 
     /// Draws a batch of surfaces inside the main render pass.
@@ -346,23 +355,27 @@ impl VideoFrames {
         }
     }
 
-    /// After the render pass: hands the acquired textures back to the decoder.
-    pub(crate) fn release(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// After the render pass: returns a raw Vulkan command buffer that hands
+    /// the acquired textures back to the decoder.
+    pub(crate) fn release(&self) -> Option<wgpu::CommandBuffer> {
         if self.this_frame.is_empty() {
-            return;
+            return None;
         }
-        let Some(support) = self.support else {
-            return;
-        };
+        let support = self.support?;
         let mut images_to_release: Vec<vk::Image> = Vec::with_capacity(self.this_frame.len() * 2);
         for &index in &self.this_frame {
             let import = &self.imports[index];
             images_to_release.push(import.y.raw_image);
             images_to_release.push(import.cb_cr.raw_image);
         }
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("video_release_encoder"),
+            });
         record_barriers(
             &self.device,
-            encoder,
+            &mut encoder,
             &images_to_release,
             support.queue_family,
             support.producer_queue_family,
@@ -373,6 +386,7 @@ impl VideoFrames {
             vk::PipelineStageFlags::BOTTOM_OF_PIPE,
             vk::AccessFlags::empty(),
         );
+        Some(encoder.finish())
     }
 
     /// After submitting the frame: holds its pictures until the GPU finishes

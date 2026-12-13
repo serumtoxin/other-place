@@ -1460,18 +1460,17 @@ impl WgpuRendererCore {
                 });
 
         // Other Place: decoded video pictures are taken over from the decoder
-        // before the pass that samples them.
+        // in their own raw Vulkan command buffer before the main wgpu pass.
         #[cfg(target_os = "linux")]
-        {
+        let acquire_cmd = {
             let resources = &mut self.resources;
             resources.video.prepare(
                 &resources.queue,
                 &resources.bind_group_layouts.surfaces,
                 &resources.atlas_sampler,
-                &mut encoder,
                 &scene.surfaces,
-            );
-        }
+            )
+        };
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1619,19 +1618,25 @@ impl WgpuRendererCore {
             }
         }
 
-        // Other Place: hand decoded video pictures back to the decoder.
-        #[cfg(target_os = "linux")]
-        self.resources.video.release(&mut encoder);
-
-        self.resources()
-            .queue
-            .submit(std::iter::once(encoder.finish()));
-
+        // Other Place: hand decoded video pictures back to the decoder in a
+        // separate raw Vulkan command buffer submitted right after the pass.
         #[cfg(target_os = "linux")]
         {
+            let release_cmd = self.resources.video.release();
+            self.resources().queue.submit(
+                acquire_cmd
+                    .into_iter()
+                    .chain(std::iter::once(encoder.finish()))
+                    .chain(release_cmd),
+            );
             let resources = &mut self.resources;
             resources.video.submitted(&resources.queue, &scene.surfaces);
         }
+
+        #[cfg(not(target_os = "linux"))]
+        self.resources()
+            .queue
+            .submit(std::iter::once(encoder.finish()));
         Ok(())
     }
 
