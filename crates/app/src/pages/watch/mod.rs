@@ -233,7 +233,7 @@ impl Render for WatchPage {
         let resting = self.overlay_left_at.is_none_or(|t| t.elapsed() >= OVERLAY_HIDE_DELAY);
         let bare = overlay && !self.overlay_hovered && resting && !typing && self.overlay_drag.is_none();
         let backdrop = theme::set_chat_backdrop(if overlay { settings.layout.overlay_opacity.clamp(0.05, 1.0) } else { 1.0 });
-        if theme::set_chat_chrome_hidden(bare) | backdrop {
+        if theme::set_chat_chrome_hidden(bare) | theme::set_chat_overlay(overlay) | backdrop {
             cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
         }
         self.active = self.active.min(self.slots.len() - 1);
@@ -255,8 +255,10 @@ impl Render for WatchPage {
         let strip_top = if self.fullscreen { 8. } else { 4. };
         let (room_left, room_right) = if self.fullscreen { (0., 0.) } else { crate::topbar::buttons_room(window) };
         let combined = settings.chat.combine_multistream_chat;
+        let vp = window.viewport_size();
+        let vertical = settings.layout.is_vertical(f32::from(vp.width), f32::from(vp.height));
 
-        let info_bar = self.render_info_bar(combined, info_grid_popover, cx);
+        let info_bar = self.render_info_bar(combined, vertical, info_grid_popover, cx);
         let about = info_bar.is_some().then(|| self.render_about()).flatten();
 
         div()

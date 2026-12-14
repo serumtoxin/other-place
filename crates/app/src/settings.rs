@@ -285,6 +285,7 @@ pub struct ChatSettings {
     pub highlight_mentions: bool,
     pub show_deleted_messages: bool,
     pub width: f32,
+    pub height: Option<f32>,
     pub tabs: Vec<ChatTab>,
     pub follow_focused_stream: bool,
     pub combine_multistream_chat: bool,
@@ -371,6 +372,7 @@ impl Default for ChatSettings {
             highlight_mentions: true,
             show_deleted_messages: true,
             width: 340.0,
+            height: None,
             tabs: Vec::new(),
             follow_focused_stream: true,
             combine_multistream_chat: false,
@@ -452,16 +454,62 @@ impl Default for PlayerSettings {
     }
 }
 
+/// Where the docked chat panel sits relative to the main content.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatPosition {
+    /// Docked to the right of the video/content.
+    #[default]
+    Side,
+    /// Docked below the video/content (vertical layout).
+    Bottom,
+    /// Automatically moves below when the window is narrow or tall.
+    Auto,
+}
+
+impl ChatPosition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Side => "side",
+            Self::Bottom => "bottom",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "bottom" => Self::Bottom,
+            "auto" => Self::Auto,
+            _ => Self::Side,
+        }
+    }
+
+    pub fn is_vertical(self, width: f32, height: f32) -> bool {
+        match self {
+            Self::Side => false,
+            Self::Bottom => true,
+            Self::Auto => height >= 600.0 && (width < height * 1.05 || width < 860.0),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LayoutSettings {
     pub sidebar_collapsed: bool,
     pub sidebar_hidden: bool,
     pub chat_visible: bool,
+    pub chat_position: ChatPosition,
     pub overlay_chat_theater: bool,
     pub overlay_chat_fullscreen: bool,
     pub overlay_rect: [f32; 4],
     pub overlay_opacity: f32,
+}
+
+impl LayoutSettings {
+    pub fn is_vertical(&self, width: f32, height: f32) -> bool {
+        self.chat_position.is_vertical(width, height)
+    }
 }
 
 impl Default for LayoutSettings {
@@ -470,6 +518,7 @@ impl Default for LayoutSettings {
             sidebar_collapsed: false,
             sidebar_hidden: false,
             chat_visible: true,
+            chat_position: ChatPosition::Side,
             overlay_chat_theater: false,
             overlay_chat_fullscreen: false,
             overlay_rect: [0.72, 0.06, 0.26, 0.6],
@@ -513,5 +562,22 @@ mod watch_tab_tests {
         assert_eq!(MultistreamLayout::Stacked.flipped(), MultistreamLayout::SideBySide);
         let stacked: SavedWatchTab = serde_json::from_str(r#"{"split":"stacked"}"#).unwrap();
         assert_eq!(stacked.split, MultistreamLayout::Stacked);
+    }
+
+    #[test]
+    fn chat_position_auto_and_serde() {
+        let old: LayoutSettings = serde_json::from_str(r#"{"chat_visible":true}"#).unwrap();
+        assert_eq!(old.chat_position, ChatPosition::Side);
+        assert!(!ChatPosition::Side.is_vertical(720., 900.));
+        assert!(ChatPosition::Bottom.is_vertical(1440., 880.));
+        // Half-monitor and portrait windows go vertical in Auto mode.
+        assert!(ChatPosition::Auto.is_vertical(720., 875.));
+        assert!(ChatPosition::Auto.is_vertical(960., 1040.));
+        assert!(ChatPosition::Auto.is_vertical(1080., 1920.));
+        // Standard landscape windows stay horizontal in Auto mode.
+        assert!(!ChatPosition::Auto.is_vertical(1440., 880.));
+        assert!(!ChatPosition::Auto.is_vertical(1280., 720.));
+        // Short windows don't crush vertically.
+        assert!(!ChatPosition::Auto.is_vertical(800., 520.));
     }
 }

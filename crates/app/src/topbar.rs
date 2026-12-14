@@ -157,7 +157,7 @@ impl TopBar {
         let state = self.app_state.read(cx);
         let me = state.me.clone();
         let clock = chrono::Local::now().format("%H:%M").to_string();
-        let results_w = 420_f32.min(f32::from(window.viewport_size().width) - 180.);
+        let results_w = 420_f32.min((f32::from(window.viewport_size().width) - 40.).max(240.));
 
         let results = (self.open && !self.results.is_empty()).then(|| {
             widgets::popover_surface("search-results")
@@ -235,6 +235,7 @@ impl TopBar {
             widgets::mono(12.5)
                 .id(id)
                 .flex()
+                .flex_none()
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
@@ -250,7 +251,7 @@ impl TopBar {
         let visible = self.app_state.read(cx).settings.layout.chat_visible;
         let a = self.active;
         let searching = fit.search.is_none() && self.search_open;
-        let mark = mark_height(chrome);
+        let mark = if fit.chat_label { mark_height(chrome) } else { 28. };
         let buttons = window_buttons(window);
         div()
             .id("topbar")
@@ -260,7 +261,7 @@ impl TopBar {
             .items_center()
             .gap(px(fit.gap))
             .pl(px(left_pad(chrome)))
-            .pr(px(if buttons.is_some() { 0. } else { 20. }))
+            .pr(px(if buttons.is_some() { 0. } else if fit.chat_label { 20. } else { 12. }))
             .bg(theme::bg())
             .border_b(theme::border_px())
             .border_color(theme::border())
@@ -269,6 +270,7 @@ impl TopBar {
                 div()
                     .id("masthead-home")
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
@@ -293,8 +295,12 @@ impl TopBar {
             .when(!searching, |d| {
                 d.child(
                     div()
+                        .id("topbar-nav")
                         .flex()
                         .items_center()
+                        .min_w_0()
+                        .flex_shrink_1()
+                        .overflow_x_scroll()
                         .gap(px(fit.nav_gap))
                         .child(link("nav-browse", "browse", a == ActivePage::Browse, NavRequest::Browse))
                         .child(link("nav-following", "following", a == ActivePage::Following, NavRequest::Following))
@@ -306,6 +312,7 @@ impl TopBar {
                 .child(
                     widgets::mono(12.5)
                         .id("back")
+                        .flex_none()
                         .cursor_pointer()
                         .text_color(if self.can_go_back { theme::text_muted() } else { theme::text_dim().opacity(0.5) })
                         .hover(|s| s.text_color(theme::text()))
@@ -369,7 +376,8 @@ impl TopBar {
                     .hover(|s| s.text_color(theme::text()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(div().size(px(6.)).rounded_full().border(theme::border_px()).border_color(theme::text_muted()).when(visible, |d| d.bg(theme::text()).border_color(theme::text())))
-                    .child("chat")
+                    .when(fit.chat_label, |d| d.child("chat"))
+                    .when(!fit.chat_label, |d| d.tooltip(|_, cx| Tooltip::view("Toggle chat", cx)))
                     .on_click(|_, _, cx| nav::navigate(cx, NavRequest::ToggleChat)),
             )
             .when(fit.clock, |d| d.child(widgets::mono(12.).flex_none().text_color(theme::text_dim()).child(clock)))
@@ -431,22 +439,33 @@ struct Fit {
     back_label: bool,
     search: Option<f32>,
     account_name: bool,
+    chat_label: bool,
 }
 
-const fn tier(gap: f32, nav_gap: f32, wordmark: bool, clock: bool, back_label: bool, search: Option<f32>, account_name: bool) -> Fit {
-    Fit { gap, nav_gap, separator: gap > 16., wordmark, clock, back_label, search, account_name }
+const fn tier(
+    gap: f32,
+    nav_gap: f32,
+    wordmark: bool,
+    clock: bool,
+    back_label: bool,
+    search: Option<f32>,
+    account_name: bool,
+    chat_label: bool,
+) -> Fit {
+    Fit { gap, nav_gap, separator: gap > 16., wordmark, clock, back_label, search, account_name, chat_label }
 }
 
-const FITS: [Fit; 9] = [
-    tier(24., 20., true, true, true, Some(240.), true),
-    tier(24., 20., true, false, true, Some(240.), true),
-    tier(24., 20., true, false, true, Some(170.), true),
-    tier(24., 20., false, false, true, Some(170.), true),
-    tier(24., 20., false, false, false, Some(170.), true),
-    tier(24., 20., false, false, false, None, true),
-    tier(16., 14., false, false, false, None, true),
-    tier(16., 14., false, false, false, None, false),
-    tier(12., 8., false, false, false, None, false),
+const FITS: [Fit; 10] = [
+    tier(24., 20., true, true, true, Some(240.), true, true),
+    tier(24., 20., true, false, true, Some(240.), true, true),
+    tier(24., 20., true, false, true, Some(170.), true, true),
+    tier(24., 20., false, false, true, Some(170.), true, true),
+    tier(24., 20., false, false, false, Some(170.), true, true),
+    tier(24., 20., false, false, false, None, true, true),
+    tier(16., 14., false, false, false, None, true, true),
+    tier(16., 14., false, false, false, None, false, true),
+    tier(12., 8., false, false, false, None, false, true),
+    tier(8., 6., false, false, false, None, false, false),
 ];
 
 impl Fit {
@@ -458,13 +477,14 @@ impl Fit {
         const MONO_12_5: f32 = 7.5;
         const MONO_14: f32 = MONO_12_5 * 14. / 12.5;
         let nav = 32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. };
+        let mark_w = if self.chat_label { mark } else { mark.min(28.) };
         let widths = [
-            Some(mark + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
+            Some(mark_w + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
             self.separator.then_some(1.),
             Some(nav),
             Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
             Some(self.search.unwrap_or(28.)),
-            Some(6. + 6. + 4. * MONO_12_5),
+            Some(if self.chat_label { 6. + 6. + 4. * MONO_12_5 } else { 14. }),
             self.clock.then_some(5. * MONO_12_5),
             Some(match account {
                 Some(chars) if self.account_name => 22. + 8. + ((1 + chars) as f32 * MONO_12_5).min(ACCOUNT_NAME_MAX),
@@ -475,7 +495,7 @@ impl Fit {
         ];
         let items = widths.iter().flatten();
         let count = items.clone().count() as f32;
-        let end = if right > 0. { 0. } else { 20. };
+        let end = if right > 0. { 0. } else if self.chat_label { 20. } else { 12. };
         left + items.sum::<f32>() + self.gap * (count - 1.) + end
     }
 }
@@ -752,7 +772,7 @@ mod tests {
 
     fn tier_of(width: f32, right: f32, account: Option<usize>, watching: bool) -> usize {
         let fit = Fit::pick(width, 3., 42., right, account, watching);
-        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.clock == fit.clock && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name).unwrap()
+        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.clock == fit.clock && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label).unwrap()
     }
 
     #[test]

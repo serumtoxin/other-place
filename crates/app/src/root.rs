@@ -17,7 +17,7 @@ use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
 
-actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette]);
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -31,6 +31,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("escape", CloseSettings, Some("Root")),
         crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
         crate::key_binding("secondary-k", TogglePalette, None, cx),
+        KeyBinding::new("v", ToggleVertical, Some("Root && !TextInput")),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -262,6 +263,7 @@ impl Root {
                 app.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.chat_visible = !st.layout.chat_visible));
                 cx.notify();
             }
+            NavRequest::ToggleVertical => self.toggle_vertical(window, cx),
             NavRequest::History => self.set_route(Route::History, true, window, cx),
             NavRequest::Settings => {
                 self.settings_open = !self.settings_open;
@@ -302,6 +304,26 @@ impl Root {
         }
     }
 
+    fn toggle_vertical(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let vp = window.viewport_size();
+        let app = AppState::global(cx);
+        let currently_vertical = app.read(cx).settings.layout.is_vertical(f32::from(vp.width), f32::from(vp.height));
+        let next = if currently_vertical {
+            crate::settings::ChatPosition::Side
+        } else {
+            crate::settings::ChatPosition::Bottom
+        };
+        app.update(cx, |s, cx| {
+            s.update_settings(cx, |st| {
+                st.layout.chat_position = next;
+                if next == crate::settings::ChatPosition::Bottom {
+                    st.layout.chat_visible = true;
+                }
+            })
+        });
+        cx.notify();
+    }
+
     fn sync_watching(&mut self, cx: &mut Context<Self>) {
         let has_tabs = self.watch.read(cx).has_tabs(cx);
         self.topbar.update(cx, |t, cx| {
@@ -332,6 +354,8 @@ fn page_turn(route: &Route) -> Option<impl IntoElement> {
 
 const PAGE_MIN: f32 = 440.0;
 const CHAT_MIN: f32 = 240.0;
+const PAGE_MIN_H: f32 = 220.0;
+const CHAT_MIN_H: f32 = 160.0;
 const CHAT_GRIP: f32 = 4.0;
 
 #[derive(Debug, PartialEq)]
@@ -352,11 +376,35 @@ fn columns(window: f32, list_shown: bool, rail_pref: bool, chat: Option<f32>) ->
     Columns { rail, squeezed, chat }
 }
 
+fn vertical_chat_height(body_h: f32, page_w: f32, saved: Option<f32>, is_video: bool, theater: bool) -> f32 {
+    let max_chat = (body_h - PAGE_MIN_H - CHAT_GRIP).max(CHAT_MIN_H).min((body_h - CHAT_GRIP).max(0.0));
+    let min_chat = CHAT_MIN_H.min(max_chat);
+    if let Some(h) = saved {
+        return h.clamp(min_chat, max_chat);
+    }
+    let desired = if is_video {
+        let video_h = page_w * 9.0 / 16.0;
+        let chrome_h = if theater {
+            0.0
+        } else {
+            let console_h = if page_w >= theme::breakpoint::MEDIUM { 56.0 } else { 92.0 };
+            let info_h = if page_w >= 600.0 { 72.0 } else { 112.0 };
+            35.0 + console_h + info_h
+        };
+        let floor = (body_h * 0.30).max(min_chat);
+        (body_h - CHAT_GRIP - (video_h + chrome_h)).max(floor)
+    } else {
+        (body_h * 0.40).clamp(min_chat, 460.0)
+    };
+    desired.clamp(min_chat, max_chat)
+}
+
 /// Room the chat dock needs at the right edge of the window: window chrome
 /// (drag strips) has to stop where the dock starts, or it covers controls the
-/// user can see.
-fn theater_drag_right(chat_shown: bool, chat_width: f32) -> f32 {
-    if chat_shown { chat_width + CHAT_GRIP } else { 0. }
+/// user can see. When chat is docked at the bottom (vertical), it doesn't touch
+/// the top edge so no right inset is needed.
+fn theater_drag_right(chat_shown: bool, vertical: bool, chat_width: f32) -> f32 {
+    if chat_shown && !vertical { chat_width + CHAT_GRIP } else { 0. }
 }
 
 fn active_page(route: &Route) -> ActivePage {
@@ -382,7 +430,9 @@ impl Render for Root {
             Route::Tv => self.tv.read(cx).theater && !self.tv.read(cx).fullscreen,
             _ => false,
         };
-        if self.route != Route::Watch && (theme::set_chat_backdrop(1.0) | theme::set_chat_chrome_hidden(false)) {
+        if self.route != Route::Watch
+            && (theme::set_chat_backdrop(1.0) | theme::set_chat_chrome_hidden(false) | theme::set_chat_overlay(false))
+        {
             let dock = crate::chat::dock::ChatDock::global(cx);
             cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
         }
@@ -409,18 +459,29 @@ impl Render for Root {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        let vp = window.viewport_size();
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
         let layout = AppState::global(cx).read(cx).settings.layout.clone();
         let saved_chat_width = AppState::global(cx).read(cx).settings.chat.width.clamp(CHAT_MIN, 900.0);
+        let saved_chat_height = AppState::global(cx).read(cx).settings.chat.height;
         let watch_hides = (self.route == Route::Watch && self.watch.read(cx).hides_chat_panel(cx))
             || (self.route == Route::Tv && self.tv.read(cx).fullscreen);
         let chat_shown = layout.chat_visible && !watch_hides;
+        let vertical = layout.is_vertical(vw, vh);
         let sidebar_pref = layout.sidebar_collapsed || self.sidebar.read(cx).force_collapsed;
         let list_shown = !fullscreen && !layout.sidebar_hidden;
-        let cols = columns(f32::from(window.viewport_size().width), list_shown, sidebar_pref, chat_shown.then_some(saved_chat_width));
+        let cols = columns(vw, list_shown, sidebar_pref, (chat_shown && !vertical).then_some(saved_chat_width));
         let sidebar_width = crate::sidebar::width(cols.rail);
         let chat_width = cols.chat;
         let squeezed = cols.squeezed;
-        let page_width = f32::from(window.viewport_size().width) - if list_shown { sidebar_width } else { 0. } - if chat_shown { chat_width + CHAT_GRIP } else { 0. };
+        let page_width = vw - if list_shown { sidebar_width } else { 0. } - if chat_shown && !vertical { chat_width + CHAT_GRIP } else { 0. };
+        let body_h = vh - if fullscreen { 0. } else { crate::topbar::height() };
+        let is_video_route = matches!(self.route, Route::Watch | Route::Tv);
+        let chat_height = if chat_shown && vertical {
+            vertical_chat_height(body_h, page_width, saved_chat_height, is_video_route, theater)
+        } else {
+            0.
+        };
         crate::pages::cards::set_page_width(page_width);
         if self.sidebar.read(cx).squeezed != squeezed {
             self.sidebar.update(cx, |s, cx| {
@@ -430,26 +491,56 @@ impl Render for Root {
         }
         let chat_panel = chat_shown.then(|| {
             let dock = crate::chat::dock::ChatDock::global(cx);
-            div()
-                .flex()
-                .h_full()
-                .flex_none()
-                .child(
-                    div()
-                        .id("chat-resize")
-                        .w(px(CHAT_GRIP))
-                        .h_full()
-                        .cursor(gpui::CursorStyle::ResizeLeftRight)
-                        .flex()
-                        .justify_center()
-                        .child(div().w(theme::border_px()).h_full().bg(theme::border()))
-                        .hover(|s| s.bg(theme::surface_2()))
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.resizing_chat = true;
-                            cx.notify();
-                        })),
-                )
-                .child(div().w(px(chat_width)).h_full().child(AnyView::from(dock).cached(StyleRefinement::default().size_full())))
+            let dock_view = AnyView::from(dock).cached(StyleRefinement::default().size_full());
+            if vertical {
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("chat-resize")
+                            .h(px(CHAT_GRIP))
+                            .w_full()
+                            .cursor(gpui::CursorStyle::ResizeUpDown)
+                            .flex()
+                            .items_center()
+                            .child(div().h(theme::border_px()).w_full().bg(theme::border()))
+                            .hover(|s| s.bg(theme::surface_2()))
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                if ev.click_count >= 2 {
+                                    this.resizing_chat = false;
+                                    AppState::global(cx).update(cx, |s, cx| s.update_settings(cx, |st| st.chat.height = None));
+                                } else {
+                                    this.resizing_chat = true;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().h(px(chat_height)).w_full().child(dock_view))
+            } else {
+                div()
+                    .flex()
+                    .h_full()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("chat-resize")
+                            .w(px(CHAT_GRIP))
+                            .h_full()
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .flex()
+                            .justify_center()
+                            .child(div().w(theme::border_px()).h_full().bg(theme::border()))
+                            .hover(|s| s.bg(theme::surface_2()))
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                this.resizing_chat = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().w(px(chat_width)).h_full().child(dock_view))
+            }
         });
         let settings_modal = self.settings_open.then(|| {
             div()
@@ -493,7 +584,7 @@ impl Render for Root {
                     div()
                         .id("settings-window")
                         .relative()
-                        .w(gpui::relative(0.8))
+                        .w(gpui::relative(if vw < theme::breakpoint::WIDE { 0.94 } else { 0.8 }))
                         .max_w(px(1180.))
                         .h(gpui::relative(0.88))
                         .bg(theme::bg())
@@ -552,8 +643,23 @@ impl Render for Root {
                         this.resizing_chat = false;
                         return;
                     }
-                    let width = f32::from(window.viewport_size().width - e.position.x).clamp(CHAT_MIN, 900.0);
-                    AppState::global(cx).update(cx, |s, cx| s.update_settings(cx, |st| st.chat.width = width));
+                    let vp = window.viewport_size();
+                    let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+                    let vertical = AppState::global(cx).read(cx).settings.layout.is_vertical(vw, vh);
+                    if vertical {
+                        let fullscreen = match this.route {
+                            Route::Watch => this.watch.read(cx).fullscreen || this.watch.read(cx).theater,
+                            Route::Tv => this.tv.read(cx).fullscreen || this.tv.read(cx).theater,
+                            _ => false,
+                        };
+                        let body_h = vh - if fullscreen { 0. } else { crate::topbar::height() };
+                        let max_chat = (body_h - PAGE_MIN_H - CHAT_GRIP).max(CHAT_MIN_H);
+                        let height = f32::from(vp.height - e.position.y).clamp(CHAT_MIN_H, max_chat);
+                        AppState::global(cx).update(cx, |s, cx| s.update_settings(cx, |st| st.chat.height = Some(height)));
+                    } else {
+                        let width = f32::from(vp.width - e.position.x).clamp(CHAT_MIN, 900.0);
+                        AppState::global(cx).update(cx, |s, cx| s.update_settings(cx, |st| st.chat.width = width));
+                    }
                 }
             }))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -570,6 +676,9 @@ impl Render for Root {
             }))
             .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
                 this.palette.update(cx, |p, cx| p.toggle(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleVertical, window, cx| {
+                this.toggle_vertical(window, cx);
             }))
             .on_action(cx.listener(|_, _: &SearchChat, window, cx| {
                 crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.search(window, cx));
@@ -596,8 +705,27 @@ impl Render for Root {
                                 .cached(StyleRefinement::default().h_full().w(px(sidebar_width)).flex_none()),
                         )
                     })
-                    .child(div().relative().flex_1().min_w_0().h_full().child(content).children(page_turn(&self.route)))
-                    .children(chat_panel),
+                    .child(
+                        div()
+                            .flex()
+                            .when(vertical, |d| d.flex_col())
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .when(!vertical, |d| d.h_full())
+                                    .when(vertical, |d| d.w_full())
+                                    .child(content)
+                                    .children(page_turn(&self.route)),
+                            )
+                            .children(chat_panel),
+                    ),
             )
             .when(theater && !window.is_fullscreen(), |d| {
                 // This strip is window chrome: dragging it moves the window and
@@ -607,7 +735,7 @@ impl Render for Root {
                 // silently eats the top 26px of its tab bar (most of the + and
                 // of the tabs). Stop at the dock so nothing visible is
                 // unclickable.
-                let chrome_room = theater_drag_right(chat_shown, chat_width);
+                let chrome_room = theater_drag_right(chat_shown, vertical, chat_width);
                 d.child(
                     div()
                         .id("theater-titlebar")
@@ -671,8 +799,25 @@ mod tests {
         for width in [800., 1100., 1416., 2200.] {
             let cols = columns(width, false, true, Some(340.));
             let dock_left = width - (cols.chat + CHAT_GRIP);
-            assert_eq!(width - theater_drag_right(true, cols.chat), dock_left);
+            assert_eq!(width - theater_drag_right(true, false, cols.chat), dock_left);
+            // When vertical, chat is at the bottom so the top drag strip spans full width.
+            assert_eq!(theater_drag_right(true, true, cols.chat), 0.);
         }
-        assert_eq!(theater_drag_right(false, 340.), 0.);
+        assert_eq!(theater_drag_right(false, false, 340.), 0.);
+    }
+
+    #[test]
+    fn vertical_chat_height_fits_video_and_clamps_saved() {
+        // Half of a 1440x900 laptop screen in theater: 720px wide => 405px 16:9 video, rest for chat.
+        assert_eq!(vertical_chat_height(875., 720., None, true, true), 875. - CHAT_GRIP - 405.);
+        // Half of a 1080p monitor (960x1040) in theater: 960px wide => 540px video, 496px chat.
+        assert_eq!(vertical_chat_height(1040., 960., None, true, true), 1040. - CHAT_GRIP - 540.);
+        // Portrait 1080x1920 monitor in normal Watch: 1032px wide => 580.5px video + 163px chrome.
+        let portrait = vertical_chat_height(1839., 1032., None, true, false);
+        assert!((portrait - (1839. - CHAT_GRIP - (1032. * 9. / 16. + 163.))).abs() < 0.01);
+        // Saved height is respected and clamped so neither pane collapses.
+        assert_eq!(vertical_chat_height(900., 720., Some(400.), true, false), 400.);
+        assert_eq!(vertical_chat_height(900., 720., Some(50.), true, false), CHAT_MIN_H);
+        assert_eq!(vertical_chat_height(900., 720., Some(850.), true, false), 900. - PAGE_MIN_H - CHAT_GRIP);
     }
 }

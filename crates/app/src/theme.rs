@@ -122,6 +122,7 @@ pub(crate) fn ca(hex: u32) -> Hsla {
 thread_local! {
     static CHAT_BACKDROP: Cell<f32> = const { Cell::new(1.0) };
     static CHAT_CHROME_HIDDEN: Cell<bool> = const { Cell::new(false) };
+    static CHAT_OVERLAY: Cell<bool> = const { Cell::new(false) };
     static SCHEME: Cell<Scheme> = const { Cell::new(Scheme::Light) };
     static LOOK_ID: Cell<&'static str> = const { Cell::new("ink") };
     static STYLE: Cell<Style> = const { Cell::new(crate::themes::INK_STYLE) };
@@ -311,6 +312,14 @@ pub fn chat_chrome_hidden() -> bool {
 
 pub fn set_chat_chrome_hidden(hidden: bool) -> bool {
     CHAT_CHROME_HIDDEN.with(|c| c.replace(hidden) != hidden)
+}
+
+pub fn is_chat_overlay() -> bool {
+    CHAT_OVERLAY.with(|c| c.get())
+}
+
+pub fn set_chat_overlay(overlay: bool) -> bool {
+    CHAT_OVERLAY.with(|c| c.replace(overlay) != overlay)
 }
 
 pub fn border_w() -> f32 {

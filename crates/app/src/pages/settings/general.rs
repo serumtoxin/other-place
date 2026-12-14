@@ -42,11 +42,30 @@ impl SettingsPage {
             plain_group("Color mode", modes),
             group(
                 "Layout",
-                vec![r.row(
-                    "Show the sidebar",
-                    "The strip of channels down the left side; off hides it on every page",
-                    toggle("sidebar-shown", !s.layout.sidebar_hidden, setter(&app, |s, v: bool| s.layout.sidebar_hidden = !v)),
-                )],
+                vec![
+                    r.row(
+                        "Show the sidebar",
+                        "The strip of channels down the left side; off hides it on every page",
+                        toggle("sidebar-shown", !s.layout.sidebar_hidden, setter(&app, |s, v: bool| s.layout.sidebar_hidden = !v)),
+                    ),
+                    r.row(
+                        "Chat position",
+                        "Put chat on the side or below the video — vertical works well on half a screen or a portrait monitor (press V to flip)",
+                        Select::new(
+                            "chat-position",
+                            vec![
+                                ("side".into(), "On the side".into()),
+                                ("bottom".into(), "Below (vertical)".into()),
+                                ("auto".into(), "Automatic (below when narrow)".into()),
+                            ],
+                            s.layout.chat_position.as_str(),
+                            setter(&app, |s, v: SharedString| {
+                                s.layout.chat_position = crate::settings::ChatPosition::from_str(&v);
+                            }),
+                        )
+                        .width(px(230.)),
+                    ),
+                ],
             ),
         ]
     }

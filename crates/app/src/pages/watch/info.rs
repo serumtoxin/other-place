@@ -81,6 +81,7 @@ impl WatchPage {
     pub(super) fn render_info_bar(
         &self,
         combined: bool,
+        vertical: bool,
         info_grid_popover: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -170,9 +171,23 @@ impl WatchPage {
                 }),
             )
             .into_any_element(),
-            widgets::icon_button("toggle-chat", "layout", |_, _, cx| nav::navigate(cx, NavRequest::ToggleChat))
-                .tooltip(|_, cx| Tooltip::view("Toggle chat", cx))
-                .into_any_element(),
+            widgets::icon_button_tinted(
+                "toggle-vertical",
+                "layout-bottom",
+                if vertical { theme::accent_ink() } else { theme::text() },
+                |_, _, cx| nav::navigate(cx, NavRequest::ToggleVertical),
+            )
+            .tooltip(move |_, cx| {
+                Tooltip::view(
+                    if vertical {
+                        "Side-by-side layout: put chat beside the video (V)"
+                    } else {
+                        "Vertical layout: put chat below the video (V)"
+                    },
+                    cx,
+                )
+            })
+            .into_any_element(),
         ];
         Some(
             components::channel_info_bar(
@@ -181,7 +196,7 @@ impl WatchPage {
                     login,
                     display_name: info.channel_name,
                     avatar,
-                    avatar_size: px(52.),
+                    avatar_size: px(if vertical { 40. } else { 52. }),
                     is_live: is_live && stream.is_some(),
                     partner,
                     following,
@@ -192,7 +207,7 @@ impl WatchPage {
                     viewers: stream.as_ref().map(|s| s.viewers),
                     started_at: stream.as_ref().map(|s| s.started_at.clone()),
                     followers,
-                    compact: false,
+                    compact: vertical,
                 }),
                 before_bell,
                 after_bell,

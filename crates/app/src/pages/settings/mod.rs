@@ -252,7 +252,8 @@ fn setter<V: 'static>(
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let modal_w = (f32::from(window.viewport_size().width) * 0.8).min(1180.);
+        let vw = f32::from(window.viewport_size().width);
+        let modal_w = (vw * if vw < theme::breakpoint::WIDE { 0.94 } else { 0.8 }).min(1180.);
         let side = modal_w >= theme::breakpoint::WIDE;
         let content_w = (modal_w - if side { SIDE_NAV_W } else { 0. } - 64.).min(CONTENT_MAX_W);
         let r = Rows { stacked: content_w < theme::breakpoint::COMPACT };

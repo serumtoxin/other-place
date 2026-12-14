@@ -77,10 +77,13 @@ impl ChatDock {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app_state = AppState::global(cx);
-        let subs = vec![cx.observe_in(&app_state, window, |this: &mut ChatDock, _, window, cx| {
-            this.sync_pool(window, cx);
-            cx.notify();
-        })];
+        let subs = vec![
+            cx.observe_in(&app_state, window, |this: &mut ChatDock, _, window, cx| {
+                this.sync_pool(window, cx);
+                cx.notify();
+            }),
+            cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
+        ];
         let mut dock = Self {
             app_state,
             selected: 0,
@@ -583,6 +586,9 @@ impl ChatDock {
         // whole bar's content inside the grips. None of this exists on macOS,
         // Windows or a server-decorated window, so the padding stays 4px there.
         let grip = crate::topbar::grip_room(window);
+        let vp = window.viewport_size();
+        let vertical = self.app_state.read(cx).settings.layout.is_vertical(f32::from(vp.width), f32::from(vp.height));
+        let overlay = theme::is_chat_overlay();
 
         div()
             .id("chat-tab-bar")
@@ -596,6 +602,21 @@ impl ChatDock {
             .border_b(theme::border_px())
             .border_color(theme::border())
             .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
+            .when(!overlay, |d| {
+                d.child(
+                    icon_button(
+                        "toggle-chat-layout",
+                        if vertical { "layout" } else { "layout-bottom" },
+                        |_, _, cx| nav::navigate(cx, NavRequest::ToggleVertical),
+                    )
+                    .tooltip(move |_, cx| {
+                        widgets::Tooltip::view(
+                            if vertical { "Move chat to the side (V)" } else { "Move chat below — vertical layout (V)" },
+                            cx,
+                        )
+                    }),
+                )
+            })
             .child(
                 icon_button("add-chat-tab", "plus", cx.listener(|this, _, window, cx| this.toggle_add(window, cx)))
                     .tooltip(|_, cx| widgets::Tooltip::view("New chat tab", cx)),
@@ -747,8 +768,9 @@ impl ChatDock {
             widgets::popover_surface("chat-add-tab")
                 .absolute()
                 .top(px(36.))
-                .left_1()
                 .right_1()
+                .w(px(320.))
+                .max_w(gpui::relative(0.96))
                 .gap_2()
                 .p(px(theme::spacing::POPOVER_PAD))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

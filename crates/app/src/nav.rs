@@ -9,6 +9,7 @@ pub enum NavRequest {
     Following,
     Tv,
     ToggleChat,
+    ToggleVertical,
     History,
     Settings,
     Profile(String),

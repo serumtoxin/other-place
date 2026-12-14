@@ -138,7 +138,7 @@ fn open_with(cx: &mut App, nav_req: Option<NavRequest>) {
                 appears_transparent: true,
                 traffic_light_position: Some(gpui::point(px(14.), px(17.))),
             }),
-            window_min_size: Some(size(px(800.), px(500.))),
+            window_min_size: Some(size(px(440.), px(500.))),
             app_id: Some("dev.otherplace.OtherPlace".into()),
             ..Default::default()
         },

@@ -96,6 +96,7 @@ impl Palette {
             place("history", "what you watched", NavRequest::History),
             place("settings", "preferences", NavRequest::Settings),
             Entry { command: "chat".into(), hint: "show / hide the chat".into(), run: NavRequest::ToggleChat },
+            Entry { command: "vertical".into(), hint: "chat below / on the side".into(), run: NavRequest::ToggleVertical },
             Entry { command: "back".into(), hint: "where you were".into(), run: NavRequest::Back },
         ];
         let mut live: Vec<(String, String, u64)> = if state.is_logged_in() && !state.live.is_empty() {
@@ -187,6 +188,7 @@ impl Render for Palette {
             .child(
                 div()
                     .w(px(600.))
+                    .max_w(gpui::relative(0.92))
                     .flex()
                     .flex_col()
                     .bg(theme::bg())
