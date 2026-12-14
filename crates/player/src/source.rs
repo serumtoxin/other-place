@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crossbeam_channel::{SendTimeoutError, Sender};
 
 use crate::access::{self, ClipQuality};
-use crate::adblock::{self, AdBlocker};
+use crate::adblock::AdBlocker;
 use crate::hls::{self, MediaPlaylist, Variant};
 use crate::fmp4;
 use crate::ts::{self, EsKind, TsDemuxer};
@@ -549,8 +549,12 @@ pub struct LiveOptions {
 pub fn run_live(ctx: &SourceCtx, opts: &LiveOptions) -> Result<()> {
     let channel = opts.channel.to_lowercase();
     let params = access::usher_params();
-    let player_type = if opts.adblock { adblock::FORCE_ACCESS_TOKEN_PLAYER_TYPE } else { "site" };
-    let token = access::live_access_token(&ctx.client, &ctx.device_id, &channel, player_type, &ctx.auth)?;
+    let token = if opts.adblock {
+        access::live_embed_access_token(&ctx.client, &channel, &ctx.auth)
+            .or_else(|_| access::live_access_token(&ctx.client, &ctx.device_id, &channel, "popout", &ctx.auth))?
+    } else {
+        access::live_access_token(&ctx.client, &ctx.device_id, &channel, "site", &ctx.auth)?
+    };
     let master_url = access::live_master_url(&channel, &params, &token);
     let master = ctx
         .get_text(&master_url)
@@ -606,10 +610,13 @@ pub fn run_live(ctx: &SourceCtx, opts: &LiveOptions) -> Result<()> {
         };
         let was_serving_main = adblocker.serving_main_live();
         let was_all_ad_laden = adblocker.status.all_backups_ad_laden;
+        let was_archive = adblocker.status.using_archive;
         let text = adblocker.process(&ctx.client, text);
         ctx.shared.set_ad_status(adblocker.status.clone());
+        let is_archive = adblocker.status.using_archive;
         if (!was_serving_main && adblocker.serving_main_live())
             || (was_all_ad_laden && !adblocker.status.all_backups_ad_laden)
+            || (was_archive != is_archive)
         {
             log::info!("rejoining the live edge");
             first = true;
@@ -628,13 +635,22 @@ pub fn run_live(ctx: &SourceCtx, opts: &LiveOptions) -> Result<()> {
                 .map(|(i, _)| i)
                 .collect();
             let has_prefetch = segments.iter().any(|s| s.prefetch);
-            let back = if has_prefetch { 1 } else { 2 };
+            let back = if has_prefetch || is_archive { 1 } else { 2 };
             let start = complete
                 .len()
                 .checked_sub(back)
                 .and_then(|i| complete.get(i).copied())
                 .unwrap_or(0);
-            segments.drain(..start);
+            for skipped in segments.drain(..start) {
+                if seen.insert(skipped.url.clone()) {
+                    seen_order.push_back(skipped.url.clone());
+                }
+            }
+            while seen_order.len() > 256 {
+                if let Some(old) = seen_order.pop_front() {
+                    seen.remove(&old);
+                }
+            }
             first = false;
         }
 

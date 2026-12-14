@@ -44,11 +44,18 @@ pub struct PlaybackAuth {
     pub token: String,
 }
 
-fn gql_as(client: &reqwest::blocking::Client, device_id: &str, body: &Value, auth: Option<&PlaybackAuth>) -> Result<Value> {
+fn gql_as(
+    client: &reqwest::blocking::Client,
+    device_id: Option<&str>,
+    body: &Value,
+    auth: Option<&PlaybackAuth>,
+) -> Result<Value> {
     let mut req = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", auth.map(|a| a.client_id.as_str()).unwrap_or(WEB_CLIENT_ID))
-        .header("X-Device-Id", device_id);
+        .header("Client-ID", auth.map(|a| a.client_id.as_str()).unwrap_or(WEB_CLIENT_ID));
+    if let Some(dev) = device_id {
+        req = req.header("X-Device-Id", dev);
+    }
     if let Some(a) = auth {
         req = req.header("Authorization", format!("OAuth {}", a.token.trim_start_matches("oauth:")));
     }
@@ -60,7 +67,7 @@ fn gql_as(client: &reqwest::blocking::Client, device_id: &str, body: &Value, aut
 }
 
 fn gql(client: &reqwest::blocking::Client, device_id: &str, body: Value) -> Result<Value> {
-    gql_as(client, device_id, &body, None)
+    gql_as(client, Some(device_id), &body, None)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,15 +91,17 @@ fn parse_access_token(v: &Value, field: &str) -> Option<AccessToken> {
 
 fn gql_token_once(
     client: &reqwest::blocking::Client,
-    device_id: &str,
+    device_id: Option<&str>,
     body: &Value,
     field: &str,
     auth: Option<&PlaybackAuth>,
 ) -> std::result::Result<AccessToken, TokenError> {
     let mut req = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", auth.map(|a| a.client_id.as_str()).unwrap_or(WEB_CLIENT_ID))
-        .header("X-Device-Id", device_id);
+        .header("Client-ID", auth.map(|a| a.client_id.as_str()).unwrap_or(WEB_CLIENT_ID));
+    if let Some(dev) = device_id {
+        req = req.header("X-Device-Id", dev);
+    }
     if let Some(a) = auth {
         req = req.header("Authorization", format!("OAuth {}", a.token.trim_start_matches("oauth:")));
     }
@@ -111,7 +120,7 @@ fn gql_token_once(
 
 fn token_with_auth(
     client: &reqwest::blocking::Client,
-    device_id: &str,
+    device_id: Option<&str>,
     body: &Value,
     field: &str,
     auths: &[PlaybackAuth],
@@ -151,7 +160,7 @@ fn live_token_body(login: &str, player_type: &str, platform: &str) -> Value {
 
 pub(crate) fn fetch_backup_access_token(
     client: &reqwest::blocking::Client,
-    device_id: &str,
+    device_id: Option<&str>,
     login: &str,
     player_type: &str,
     platform: &str,
@@ -169,6 +178,32 @@ pub(crate) fn fetch_backup_access_token(
         }
     }
     Err(last_err)
+}
+
+pub fn live_embed_access_token(
+    client: &reqwest::blocking::Client,
+    login: &str,
+    auths: &[PlaybackAuth],
+) -> Result<AccessToken> {
+    let body = live_token_body(login, "embed", "web");
+    token_with_auth(client, None, &body, "streamPlaybackAccessToken", auths)
+        .map_err(|_| anyhow!("channel is offline or does not exist"))
+}
+
+pub fn live_recording_archive_id(
+    client: &reqwest::blocking::Client,
+    login: &str,
+) -> Result<Option<String>> {
+    let clean = login.replace('"', "");
+    let query = format!(
+        r#"query {{ user(login: "{clean}") {{ videos(first: 1, type: ARCHIVE) {{ edges {{ node {{ id status }} }} }} }} }}"#
+    );
+    let v = gql_as(client, None, &json!({ "query": query }), None)?;
+    let node = &v["data"]["user"]["videos"]["edges"][0]["node"];
+    if node["status"].as_str() == Some("RECORDING") {
+        return Ok(node["id"].as_str().map(str::to_string));
+    }
+    Ok(None)
 }
 
 pub fn live_access_token(
@@ -191,7 +226,7 @@ pub fn live_access_token_with_platform(
     auths: &[PlaybackAuth],
 ) -> Result<AccessToken> {
     let body = live_token_body(login, player_type, platform);
-    token_with_auth(client, device_id, &body, "streamPlaybackAccessToken", auths)
+    token_with_auth(client, Some(device_id), &body, "streamPlaybackAccessToken", auths)
         .map_err(|_| anyhow!("channel is offline or does not exist"))
 }
 
@@ -213,7 +248,7 @@ pub fn vod_access_token(
         },
         "extensions": {"persistedQuery": {"version": 1, "sha256Hash": PLAYBACK_ACCESS_TOKEN_HASH}},
     });
-    token_with_auth(client, device_id, &body, "videoPlaybackAccessToken", auths)
+    token_with_auth(client, Some(device_id), &body, "videoPlaybackAccessToken", auths)
         .map_err(|_| anyhow!("VOD not found or not accessible (it may be subscriber-only)"))
 }
 
