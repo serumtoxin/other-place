@@ -176,10 +176,12 @@ impl ConsoleView {
                 .child(components::vod_time_label(Some(s.position)).min_w(px(62.)).flex().justify_end())
                 .child(div().flex_1().child(
                     Slider::new("seek", s.position as f32, 0.0, dur as f32, move |v, _, _| player.seek(v as f64))
-                        .scrub(|v| widgets::format_duration(v as f64))
+                        .scrub(components::vod_scrub_label(s.muted_segments.clone()))
+                        .spans(components::vod_muted_spans(&s.muted_segments))
                         .marks(marks),
                 ))
                 .child(components::vod_time_label(s.duration))
+                .children(components::vod_muted_badge(&s, false))
                 .when_some(vod.clone(), |d, info| {
                     let position = s.position;
                     let marked = watched_until.map(widgets::format_duration);

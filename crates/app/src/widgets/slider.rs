@@ -19,6 +19,7 @@ pub struct Slider {
     on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>,
     scrub_label: Option<Rc<dyn Fn(f32) -> String>>,
     marks: Vec<(f32, Hsla)>,
+    spans: Vec<(f32, f32, Hsla)>,
 }
 
 impl Slider {
@@ -39,11 +40,17 @@ impl Slider {
             on_change: Rc::new(on_change),
             scrub_label: None,
             marks: Vec::new(),
+            spans: Vec::new(),
         }
     }
 
     pub fn marks(mut self, marks: Vec<(f32, Hsla)>) -> Self {
         self.marks = marks;
+        self
+    }
+
+    pub fn spans(mut self, spans: Vec<(f32, f32, Hsla)>) -> Self {
+        self.spans = spans;
         self
     }
 
@@ -80,6 +87,15 @@ impl RenderOnce for Slider {
         let frac = if frac.is_finite() { frac } else { 0.0 };
         let on_change = self.on_change.clone();
         let marks: Vec<(f32, Hsla)> = self.marks.iter().map(|(v, c)| (((v - min) / range).clamp(0.0, 1.0), *c)).collect();
+        let spans: Vec<(f32, f32, Hsla)> = self
+            .spans
+            .iter()
+            .filter_map(|(a, b, c)| {
+                let s = ((*a - min) / range).clamp(0.0, 1.0);
+                let e = ((*b - min) / range).clamp(0.0, 1.0);
+                (e > s && s.is_finite() && e.is_finite()).then_some((s, e, *c))
+            })
+            .collect();
         let base = div().id(self.id.clone()).relative().h(px(20.)).flex_none();
         let base = match self.width {
             Some(w) => base.w(w),
@@ -88,13 +104,18 @@ impl RenderOnce for Slider {
         let bubble = preview.zip(self.scrub_label.clone()).zip(*last_bounds.read(cx)).map(|((v, label), b)| {
             let knob = px(8.);
             let x = b.left() + knob + (b.size.width - knob * 2.) * frac;
+            let text = label(v);
+            let est_w = px((text.len() as f32 * 7. + 16.).max(64.));
+            let left = (x - est_w / 2.).clamp(b.left(), (b.right() - est_w).max(b.left()));
             gpui::deferred(
-                gpui::anchored().position(point(x - px(32.), b.top() - px(30.))).child(
+                gpui::anchored().position(point(left, b.top() - px(30.))).child(
                     div()
-                        .w(px(64.))
+                        .min_w(px(64.))
+                        .px_2()
                         .py_0p5()
                         .flex()
                         .justify_center()
+                        .whitespace_nowrap()
                         .rounded(theme::radius_sm())
                         .bg(theme::marker())
                         .border(theme::border_px())
@@ -102,7 +123,7 @@ impl RenderOnce for Slider {
                         .font_family(theme::mono_font())
                         .text_size(px(11.))
                         .text_color(theme::on_marker())
-                        .child(label(v)),
+                        .child(text),
                 ),
             )
             .with_priority(theme::z::MODAL)
@@ -126,6 +147,16 @@ impl RenderOnce for Slider {
                         if frac > 0.0 {
                             let filled = Bounds::new(track.origin, size(knob + inner_w * frac, track_h));
                             window.paint_quad(quad(filled, px(1.), pal.accent, px(theme::border_w()), pal.border, Default::default()));
+                        }
+                        let bw = px(theme::border_w());
+                        let span_h = (track_h - bw * 2.).max(px(2.));
+                        for (s, e, color) in &spans {
+                            let x0 = inner_left + inner_w * *s;
+                            let x1 = inner_left + inner_w * *e;
+                            let w = (x1 - x0).max(px(2.)).min(inner_w);
+                            let x = x0.min(inner_left + inner_w - w).max(inner_left);
+                            let seg = Bounds::new(point(x, cy - span_h / 2.), size(w, span_h));
+                            window.paint_quad(quad(seg, px(0.), *color, px(0.), gpui::transparent_black(), Default::default()));
                         }
                         for (f, color) in &marks {
                             let x = inner_left + inner_w * *f;

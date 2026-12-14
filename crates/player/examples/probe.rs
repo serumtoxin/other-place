@@ -20,8 +20,8 @@ fn main() {
         if last_print.elapsed() > Duration::from_secs(1) {
             last_print = Instant::now();
             let s = p.status();
-            println!("{:>5.1}s state={:?} pos={:.2} buf={:.2} q={:?} size={:?} shown={} decoded={} dropped={} decoder={:?} lat={:?} ads={:?} err={:?}",
-                start.elapsed().as_secs_f64(), s.state, s.position, s.buffered, s.quality, s.video_size, shown, s.decoded_frames, s.dropped_frames, s.decoder, s.latency.map(|l| (l*10.0).round()/10.0), s.ads.showing_ad, s.error);
+            println!("{:>5.1}s state={:?} pos={:.2} dur={:?} buf={:.2} q={:?} size={:?} shown={} decoded={} dropped={} decoder={:?} lat={:?} ads={:?} muted_segs={} in_muted={} err={:?}",
+                start.elapsed().as_secs_f64(), s.state, s.position, s.duration.map(|d| d.round()), s.buffered, s.quality, s.video_size, shown, s.decoded_frames, s.dropped_frames, s.decoder, s.latency.map(|l| (l*10.0).round()/10.0), s.ads.showing_ad, s.muted_segments.len(), s.is_in_muted_segment(), s.error);
         }
     }
 }

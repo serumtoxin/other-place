@@ -23,7 +23,8 @@ impl PlayerView {
                 Slider::new("seek", s.position as f32, 0.0, dur as f32, move |v, _, _| {
                     player.seek(v as f64);
                 })
-                .scrub(|v| widgets::format_duration(v as f64)),
+                .spans(components::vod_muted_spans(&s.muted_segments))
+                .scrub(components::vod_scrub_label(s.muted_segments.clone())),
             )
         });
 
@@ -66,6 +67,7 @@ impl PlayerView {
                     .when(s.is_live, |d| d.child(components::live_status(&s, true)))
                     .when_some(position_text, |d, t| d.child(div().ml_2().text_xs().text_color(theme::text()).child(t)))
                     .child(div().flex_1())
+                    .children(components::vod_muted_badge(&s, true))
                     .children(components::ad_blocked_badge(&s.ads, true))
                     .children(components::quality_select(&s.qualities, current_q, move |q, _, cx| {
                         this.update(cx, |p, cx| p.set_quality(&q, cx));
@@ -201,6 +203,53 @@ impl PlayerView {
                 };
                 d.child(widgets::fit_text_as("player-title", shown, full).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
             })
+            .into_any_element()
+    }
+
+    pub(super) fn render_muted_warning(&self, s: &Status, top_inset: bool, cx: &mut Context<Self>) -> AnyElement {
+        let in_muted = s.is_in_muted_segment();
+        let message = if in_muted {
+            "Audio for this portion of the video is muted due to copyrighted content."
+        } else {
+            "Audio for portions of this video has been muted due to copyrighted content (marked in red on the timeline)."
+        };
+        div()
+            .absolute()
+            .top(px(if top_inset { 48. } else { 12. }))
+            .left_3()
+            .right_3()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("vod-muted-banner")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .max_w(px(620.))
+                    .px_3()
+                    .py_1p5()
+                    .rounded(theme::radius_sm())
+                    .bg(theme::overlay())
+                    .border(theme::border_px())
+                    .border_color(if in_muted { theme::danger() } else { theme::danger().opacity(0.65) })
+                    .text_xs()
+                    .text_color(theme::on_media())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(icon("volume-x").size_3p5().text_color(theme::danger()))
+                    .child(div().flex_1().child(message))
+                    .child(
+                        widgets::icon_button(
+                            "dismiss-muted-warning",
+                            "x",
+                            cx.listener(|this, _, _, cx| {
+                                this.mute_warning_dismissed = true;
+                                cx.notify();
+                            }),
+                        )
+                        .tooltip(|_, cx| Tooltip::view("Dismiss", cx)),
+                    ),
+            )
             .into_any_element()
     }
 

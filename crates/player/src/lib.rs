@@ -95,6 +95,17 @@ pub struct Status {
     pub decoder: Option<&'static str>,
     pub volume: f32,
     pub muted: bool,
+    pub muted_segments: Arc<[(f64, f64)]>,
+}
+
+impl Status {
+    pub fn muted_segment_at(&self, pos: f64) -> Option<(f64, f64)> {
+        self.muted_segments.iter().copied().find(|&(a, b)| pos >= a && pos < b)
+    }
+
+    pub fn is_in_muted_segment(&self) -> bool {
+        self.muted_segment_at(self.position).is_some()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +165,7 @@ struct Info {
     state: PlaybackState,
     error: Option<String>,
     duration: Option<f64>,
+    muted_segments: Arc<[(f64, f64)]>,
     qualities: Vec<String>,
     quality: Option<String>,
     ads: AdStatus,
@@ -253,6 +265,10 @@ impl Shared {
 
     pub(crate) fn set_duration(&self, d: Option<f64>) {
         self.info.lock().duration = d;
+    }
+
+    pub(crate) fn set_muted_segments(&self, ranges: Arc<[(f64, f64)]>) {
+        self.info.lock().muted_segments = ranges;
     }
 
     pub(crate) fn set_pdt_anchor(&self, anchor: f64) {
@@ -363,6 +379,7 @@ impl Player {
                 state: PlaybackState::Idle,
                 error: None,
                 duration: None,
+                muted_segments: Arc::from([]),
                 qualities: Vec::new(),
                 quality: None,
                 ads: AdStatus::default(),
@@ -442,6 +459,10 @@ impl Player {
 
     fn start_session(&self, source: Source, start: f64) {
         let mut session = self.session.lock();
+        let same_vod = matches!(
+            (session.as_ref().map(|s: &Session| &s.source), &source),
+            (Some(Source::Vod { id: a, .. }), Source::Vod { id: b, .. }) if a == b
+        );
         if let Some(old) = session.take() {
             old.cancel.store(true, Ordering::SeqCst);
         }
@@ -467,11 +488,9 @@ impl Player {
             info.buffered_until = start;
             info.waiting_since = Instant::now();
             info.paused_at = None;
-            if !matches!(
-                (&session.as_ref().map(|s: &Session| &s.source), &source),
-                (Some(Source::Vod { id: a, .. }), Source::Vod { id: b, .. }) if a == b
-            ) {
+            if !same_vod {
                 info.duration = None;
+                info.muted_segments = Arc::from([]);
             }
         }
         *self.shared.stats.lock() = Stats::default();
@@ -544,6 +563,7 @@ impl Player {
         info.qualities.clear();
         info.quality = None;
         info.duration = None;
+        info.muted_segments = Arc::from([]);
         info.ads = AdStatus::default();
         drop(info);
         self.wake();
@@ -735,6 +755,7 @@ impl Player {
             decoder: stats.decoder,
             volume: f32::from_bits(self.shared.volume.load(Ordering::SeqCst)),
             muted: self.shared.muted.load(Ordering::SeqCst),
+            muted_segments: info.muted_segments.clone(),
         }
     }
 }

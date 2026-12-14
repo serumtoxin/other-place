@@ -730,12 +730,13 @@ pub(crate) struct VodCache {
     variants: Vec<Variant>,
     variant: String,
     playlist: Arc<MediaPlaylist>,
+    muted_segments: Arc<[(f64, f64)]>,
 }
 
-fn resolve_vod(ctx: &SourceCtx, opts: &VodOptions) -> Result<(Vec<Variant>, String, Arc<MediaPlaylist>)> {
+fn resolve_vod(ctx: &SourceCtx, opts: &VodOptions) -> Result<(Vec<Variant>, String, Arc<MediaPlaylist>, Arc<[(f64, f64)]>)> {
     let key = (opts.vod_id.clone(), opts.quality.clone());
     if let Some(c) = ctx.shared.vod_cache.lock().as_ref().filter(|c| c.key == key) {
-        return Ok((c.variants.clone(), c.variant.clone(), c.playlist.clone()));
+        return Ok((c.variants.clone(), c.variant.clone(), c.playlist.clone(), c.muted_segments.clone()));
     }
     let token = access::vod_access_token(&ctx.client, &ctx.device_id, &opts.vod_id, &ctx.auth)?;
     let params = access::usher_params();
@@ -749,22 +750,25 @@ fn resolve_vod(ctx: &SourceCtx, opts: &VodOptions) -> Result<(Vec<Variant>, Stri
         .clone();
     let text = ctx.get_text(&variant.url)?;
     let playlist = Arc::new(hls::parse_media(&text, &variant.url));
+    let muted_segments: Arc<[(f64, f64)]> = playlist.muted_ranges().into();
     *ctx.shared.vod_cache.lock() = Some(VodCache {
         key,
         variants: variants.clone(),
         variant: variant.name.clone(),
         playlist: playlist.clone(),
+        muted_segments: muted_segments.clone(),
     });
-    Ok((variants, variant.name, playlist))
+    Ok((variants, variant.name, playlist, muted_segments))
 }
 
 pub fn run_vod(ctx: &SourceCtx, opts: &VodOptions) -> Result<()> {
-    let (variants, variant_name, playlist) = resolve_vod(ctx, opts)?;
+    let (variants, variant_name, playlist, muted_segments) = resolve_vod(ctx, opts)?;
     if ctx.cancelled() {
         return Ok(());
     }
     ctx.shared.set_qualities(&variants, &variant_name);
     ctx.shared.set_duration(Some(playlist.total_duration()));
+    ctx.shared.set_muted_segments(muted_segments);
 
     let start_index = playlist
         .segments

@@ -127,6 +127,7 @@ pub struct Segment {
     pub program_date_time: Option<f64>,
     pub discontinuity: bool,
     pub prefetch: bool,
+    pub muted: bool,
     pub start: f64,
     pub fmp4: bool,
     pub map: Option<String>,
@@ -155,6 +156,32 @@ impl MediaPlaylist {
             .map(|s| s.duration)
             .sum()
     }
+
+    pub fn muted_ranges(&self) -> Vec<(f64, f64)> {
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for seg in self.segments.iter().filter(|s| !s.prefetch && s.muted && s.duration > 0.0) {
+            let start = seg.start;
+            let end = seg.start + seg.duration;
+            if let Some(last) = out.last_mut() {
+                if start <= last.1 + 0.05 {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            out.push((start, end));
+        }
+        out
+    }
+}
+
+pub fn is_muted_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = match file.rfind('.') {
+        Some(dot) => &file[..dot],
+        None => file,
+    };
+    stem.ends_with("-muted")
 }
 
 pub fn parse_media(text: &str, base_url: &str) -> MediaPlaylist {
@@ -200,6 +227,7 @@ pub fn parse_media(text: &str, base_url: &str) -> MediaPlaylist {
             pl.segments.push(Segment {
                 fmp4: map_active || is_mp4(&url),
                 map: map_url.clone().filter(|_| map_active),
+                muted: false,
                 url,
                 duration: dur,
                 title: "live".into(),
@@ -217,6 +245,7 @@ pub fn parse_media(text: &str, base_url: &str) -> MediaPlaylist {
             pl.segments.push(Segment {
                 fmp4: map_active || is_mp4(&url),
                 map: map_url.clone().filter(|_| map_active),
+                muted: is_muted_url(&url),
                 url,
                 duration,
                 title,
@@ -272,5 +301,36 @@ mod tests {
         assert!(pl.segments[0].is_live_content());
         assert!(!pl.segments[1].is_live_content());
         assert!(pl.segments[2].prefetch);
+    }
+
+    #[test]
+    fn muted_ranges_coalesce_ts_and_fmp4() {
+        let text = "\
+#EXTM3U
+#EXT-X-TARGETDURATION:10
+#EXTINF:10.000,
+0.ts
+#EXTINF:10.000,
+1-muted.ts
+#EXTINF:10.000,
+2-muted.ts
+#EXTINF:10.000,
+3-unmuted.ts
+#EXTINF:10.000,
+4-muted.mp4?token=abc
+#EXTINF:5.500,
+5-muted.m4s
+#EXTINF:10.000,
+6.mp4
+";
+        let pl = parse_media(text, "https://cdn.example/index-muted-ABC/index-muted-ABC.m3u8");
+        assert!(!pl.segments[0].muted);
+        assert!(pl.segments[1].muted);
+        assert!(pl.segments[2].muted);
+        assert!(!pl.segments[3].muted);
+        assert!(pl.segments[4].muted);
+        assert!(pl.segments[5].muted);
+        assert!(!pl.segments[6].muted);
+        assert_eq!(pl.muted_ranges(), vec![(10.0, 30.0), (40.0, 55.5)]);
     }
 }

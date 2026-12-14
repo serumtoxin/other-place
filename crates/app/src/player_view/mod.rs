@@ -126,6 +126,7 @@ pub struct PlayerView {
     status: Status,
     last_activity: Instant,
     quality_open: bool,
+    mute_warning_dismissed: bool,
     last_history_save: Instant,
     presented: u64,
     last_log: Instant,
@@ -179,6 +180,7 @@ impl PlayerView {
             status,
             last_activity: Instant::now(),
             quality_open: false,
+            mute_warning_dismissed: false,
             last_history_save: Instant::now(),
             presented: 0,
             last_log: Instant::now(),
@@ -244,6 +246,7 @@ impl PlayerView {
             )
         });
         self.info = Some(info);
+        self.mute_warning_dismissed = false;
         self.last_activity = Instant::now();
         cx.notify();
     }
@@ -260,6 +263,7 @@ impl PlayerView {
         self.player.stop();
         self.status_task = None;
         self.info = None;
+        self.mute_warning_dismissed = false;
         self.frame = None;
         cx.notify();
     }
@@ -450,6 +454,14 @@ impl Render for PlayerView {
 
         let docked = self.console && !self.console_overlay;
         let floating = self.console && self.console_overlay;
+        let banner_top_inset = !docked && show_controls && self.info.is_some();
+        let show_muted_warning = !s.is_live
+            && !s.muted_segments.is_empty()
+            && !self.mute_warning_dismissed
+            && !self.compact
+            && !self.in_pip
+            && !show_stats
+            && s.state != PlaybackState::Error;
         if self.screen_hovered && !show_controls && !docked && window.is_window_active() {
             if !self.cursor_hidden {
                 self.cursor_hidden = true;
@@ -499,6 +511,7 @@ impl Render for PlayerView {
                     d.child(self.render_status_overlay(text, s.state == PlaybackState::Error, cx))
                 })
                 .when(show_stats, |d| d.child(self.render_stats_overlay(&s)))
+                .when(show_muted_warning, |d| d.child(self.render_muted_warning(&s, banner_top_inset, cx)))
                 .when(show_controls && !docked && self.info.is_some(), |d| {
                     d.when(!floating, |d| d.child(self.render_title_bar(show_stats)))
                         .child(self.render_controls_overlay(floating, cx))

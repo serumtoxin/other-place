@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use gpui::{
-    App, ClickEvent, Div, FontWeight, ParentElement, Pixels, SharedString, Stateful, Styled,
-    Window, div, prelude::*,
+    App, ClickEvent, Div, FontWeight, Hsla, ParentElement, Pixels, SharedString, Stateful, Styled,
+    Window, div, prelude::*, px,
 };
 use player::{AdStatus, PlaybackState, Status};
 
@@ -110,6 +112,63 @@ pub fn live_status(status: &Status, compact: bool) -> Div {
         .child(div().flex_1())
 }
 
+/// Converts VOD muted `(start, end)` ranges into seekbar highlight spans.
+pub fn vod_muted_spans(muted: &[(f64, f64)]) -> Vec<(f32, f32, Hsla)> {
+    let color = theme::danger().opacity(0.85);
+    muted.iter().map(|&(a, b)| (a as f32, b as f32, color)).collect()
+}
+
+/// Scrub-bubble formatter that appends `"· muted"` when scrubbing over a muted VOD segment.
+pub fn vod_scrub_label(muted: Arc<[(f64, f64)]>) -> impl Fn(f32) -> String + 'static {
+    move |v| {
+        let pos = v as f64;
+        let t = widgets::format_duration(pos);
+        if muted.iter().any(|&(a, b)| pos >= a && pos < b) {
+            format!("{t} · muted")
+        } else {
+            t
+        }
+    }
+}
+
+/// Active indicator shown while VOD playback is inside a Twitch copyright-muted segment.
+pub fn vod_muted_badge(status: &Status, detailed: bool) -> Option<Stateful<Div>> {
+    if status.is_live || !status.is_in_muted_segment() {
+        return None;
+    }
+    let tip = "Audio for this portion of the VOD is muted by Twitch due to copyrighted content";
+    if !detailed {
+        let tint = theme::readable_on(theme::danger(), theme::bg(), 4.5);
+        return Some(
+            widgets::badge(
+                Some(icon("volume-x").size(px(10.)).text_color(tint).into_any_element()),
+                "muted",
+                theme::danger(),
+            )
+            .id("vod-muted-badge")
+            .tooltip(move |_, cx| Tooltip::view(tip, cx)),
+        );
+    }
+    Some(
+        div()
+            .id("vod-muted-badge-hud")
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_0p5()
+            .rounded(theme::radius_sm())
+            .bg(theme::danger().opacity(0.22))
+            .border(theme::border_px())
+            .border_color(theme::danger().opacity(0.6))
+            .text_xs()
+            .text_color(theme::text())
+            .child(icon("volume-x").size_3p5().text_color(theme::danger()))
+            .child("Audio muted")
+            .tooltip(move |_, cx| Tooltip::view(tip, cx)),
+    )
+}
+
 /// Formats a VOD position and optional duration as `"m:ss / h:mm:ss"` (or `"--:--"`).
 pub fn vod_time_range(position: f64, duration: Option<f64>) -> String {
     format!(
@@ -175,7 +234,9 @@ pub fn mode_buttons(
 
 #[cfg(test)]
 mod tests {
-    use super::{quality_options, vod_time_range};
+    use std::sync::Arc;
+
+    use super::{quality_options, vod_scrub_label, vod_time_range};
 
     #[test]
     fn quality_options_replaces_underscores() {
@@ -191,5 +252,14 @@ mod tests {
     fn vod_time_range_formats_known_and_unknown_duration() {
         assert_eq!(vod_time_range(65.0, Some(3661.0)), "1:05 / 1:01:01");
         assert_eq!(vod_time_range(12.0, None), "0:12 / --:--");
+    }
+
+    #[test]
+    fn vod_scrub_label_marks_muted_positions() {
+        let label = vod_scrub_label(Arc::from([(60.0, 120.0)]));
+        assert_eq!(label(59.0), "0:59");
+        assert_eq!(label(60.0), "1:00 · muted");
+        assert_eq!(label(119.5), "1:59 · muted");
+        assert_eq!(label(120.0), "2:00");
     }
 }
