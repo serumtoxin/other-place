@@ -67,7 +67,7 @@ fn corner_label(text: String) -> gpui::Div {
     widgets::media_label(text)
 }
 
-pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, uptime: String) -> gpui::AnyElement {
+pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, uptime: String) -> gpui::Stateful<gpui::Div> {
     let id: ElementId = id.into();
     let card_w = fit_column(CARD_W);
     let watch = info.clone();
@@ -108,6 +108,93 @@ pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, upti
         .child(widgets::mono(10.5).text_color(theme::text_dim()).child(meta))
         .map(|d| nav::middle_click_new_tab(d, watch.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
+}
+
+#[derive(Clone)]
+pub struct StreamerMenu {
+    pub position: gpui::Point<gpui::Pixels>,
+    pub login: String,
+    pub name: String,
+    pub live: Option<WatchInfo>,
+    pub user_id: Option<String>,
+}
+
+type MenuAction = std::rc::Rc<dyn Fn(&mut gpui::App)>;
+
+pub fn render_streamer_menu(
+    id: &'static str,
+    menu: StreamerMenu,
+    on_dismiss: impl Fn(&mut gpui::App) + 'static,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let dismiss: MenuAction = std::rc::Rc::new(on_dismiss);
+    let login = menu.login.to_lowercase();
+    let display = if menu.name.is_empty() { login.clone() } else { menu.name.clone() };
+    let mut items: Vec<(&'static str, String, MenuAction)> = Vec::new();
+    if let Some(info) = menu.live {
+        let w = info.clone();
+        items.push(("play", "Watch".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::Watch(w.clone())))));
+        let nt = info.clone();
+        items.push(("plus", "Open in new tab".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::WatchInNewTab(nt.clone())))));
+        let l = login.clone();
+        items.push(("grid", "Add to multistream".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::AddStream(l.clone())))));
+        let l = login.clone();
+        items.push(("message", "Open chat in new tab".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::OpenChatTab(l.clone())))));
+        let l = login.clone();
+        items.push((
+            "user",
+            format!("Open {}'s channel", widgets::shorten_name(&display)),
+            std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::Profile(l.clone()))),
+        ));
+    } else {
+        let l = login.clone();
+        items.push(("message", "Open chat in new tab".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::OpenChatTab(l.clone())))));
+        let l = login.clone();
+        items.push((
+            "user",
+            format!("Open {}'s channel", widgets::shorten_name(&display)),
+            std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::Profile(l.clone()))),
+        ));
+        let l = login.clone();
+        items.push(("play", "Try live".into(), std::rc::Rc::new(move |cx| nav::navigate(cx, NavRequest::Watch(WatchInfo::live(&l))))));
+    }
+    if let Some(uid) = menu.user_id {
+        let app_state = crate::state::AppState::global(cx);
+        let state = app_state.read(cx);
+        if state.is_following(&uid) {
+            let fav = state.settings.following.section_of(&uid) == crate::settings::FollowSection::Favorites;
+            items.push((
+                "star",
+                if fav { "Unpin from favorites" } else { "Pin to favorites" }.into(),
+                std::rc::Rc::new(move |cx| {
+                    let uid = uid.clone();
+                    app_state.update(cx, |s, cx| s.update_settings(cx, |st| st.following.toggle_favorite(&uid)));
+                }),
+            ));
+        }
+    }
+    let url = format!("https://www.twitch.tv/{login}");
+    items.push((
+        "external",
+        "Copy channel link".into(),
+        std::rc::Rc::new(move |cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))),
+    ));
+    let content = div()
+        .flex()
+        .flex_col()
+        .min_w(px(210.))
+        .children(items.into_iter().enumerate().map(|(i, (icon_name, label, action))| {
+            let dismiss = dismiss.clone();
+            widgets::menu_item((id, i), icon_name, label, move |_, _, cx| {
+                dismiss(cx);
+                action(cx);
+            })
+        }));
+    widgets::Popover::new(id, content)
+        .position(menu.position)
+        .priority(theme::z::MENU)
+        .padding(px(theme::spacing::POPOVER_MENU_PAD))
+        .on_dismiss(move |_, _, cx| dismiss(cx))
         .into_any_element()
 }
 

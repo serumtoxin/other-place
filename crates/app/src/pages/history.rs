@@ -97,17 +97,17 @@ impl HistoryPage {
                 move |_, _, cx| app_state.update(cx, |s, cx| s.clear_history(tab, cx))
             });
             let receipt = receipt(&self.app_state.read(cx).history.entries);
-            let header = super::cards::header("History", "")
-                .child(div().flex().flex_col().items_end().gap_3().child(receipt).child(clear));
+            let header = super::cards::header("History", "").child(clear);
             let empty = self.rows.is_empty();
             return column(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_10()
+                    .gap_6()
                     .pt_10()
-                    .pb_10()
+                    .pb_6()
                     .child(header)
+                    .child(receipt)
                     .child(div().flex().child(self.tab_bar(cx)))
                     .when(empty, |d| d.child(widgets::empty_state(format!("No {} watched yet.", tab.label().to_lowercase()))))
                     .into_any_element(),
@@ -347,6 +347,8 @@ impl HistoryPage {
         in_tab.start = if e.kind == HistoryKind::Vod && e.position > 5.0 { e.position } else { 0.0 };
         items.insert(1, ("plus", "Open in new tab".into(), Box::new(move |cx| nav::navigate(cx, NavRequest::WatchInNewTab(in_tab.clone())))));
         let l = login.clone();
+        items.push(("message", "Open chat in new tab".into(), Box::new(move |cx| nav::navigate(cx, NavRequest::OpenChatTab(l.clone())))));
+        let l = login.clone();
         items.push(("user", format!("Open {}'s channel", e.channel_name), Box::new(move |cx| nav::navigate(cx, NavRequest::Profile(l.clone())))));
         let (app, kind, id) = (self.app_state.clone(), e.kind, e.id.clone());
         items.push(("trash", "Remove from history".into(), Box::new(move |cx| app.update(cx, |s, cx| s.remove_history(kind, &id, cx)))));
@@ -556,45 +558,49 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
         r.1 = r.1.max(e.watched_at);
     }
     let usual = rooms.into_iter().max_by_key(|(_, v)| *v).map(|(c, _)| c.to_string()).unwrap_or_else(|| "—".into());
-    let line = |label: &str, value: String| {
+    let cell = |label: &str, value: String, color: gpui::Hsla, max_w: Option<f32>| {
         div()
             .flex()
-            .items_end()
-            .gap_1()
-            .child(widgets::mono(11.).text_color(theme::text_muted()).child(label.to_string()))
-            .child(widgets::mono(11.).flex_1().min_w(px(12.)).overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child(".".repeat(60)))
-            .child(widgets::mono(11.).max_w(px(150.)).overflow_hidden().whitespace_nowrap().text_color(theme::text()).child(value))
+            .flex_col()
+            .gap_0p5()
+            .min_w_0()
+            .child(widgets::mono(9.5).text_color(theme::text_dim()).child(label.to_string()))
+            .child(
+                widgets::mono(12.)
+                    .when_some(max_w, |d, w| d.max_w(px(w)))
+                    .text_color(color)
+                    .child(widgets::fit_quiet(value)),
+            )
     };
+    let sep = || div().w(theme::border_px()).h(px(24.)).flex_none().bg(theme::border());
     div()
-        .w(px(super::cards::fit_column(250.)))
+        .w_full()
         .flex()
-        .flex_col()
-        .gap_1p5()
-        .p_4()
+        .flex_wrap()
+        .items_center()
+        .gap_x_5()
+        .gap_y_2()
+        .px_4()
+        .py_2p5()
         .bg(theme::surface_2())
         .border(theme::border_px())
         .border_color(theme::border())
         .child(
             div()
                 .flex()
-                .justify_between()
-                .pb_2()
-                .child(widgets::mono(10.).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
-                .child(widgets::mono(10.).text_color(theme::text_dim()).child(format!("NO. {:04}", entries.len()))),
+                .flex_col()
+                .flex_none()
+                .gap_0p5()
+                .child(widgets::mono(9.5).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
+                .child(widgets::mono(11.).text_color(theme::text_muted()).child(format!("NO. {:04}", entries.len()))),
         )
-        .child(line("live", count(HistoryKind::Stream).to_string()))
-        .child(line("vods", count(HistoryKind::Vod).to_string()))
-        .child(line("clips", count(HistoryKind::Clip).to_string()))
-        .child(line("usual", usual))
-        .child(line("mostly", mostly))
-        .child(line("last", last))
-        .child(widgets::mono(11.).mt_1().overflow_hidden().whitespace_nowrap().text_color(theme::text_dim()).child("-".repeat(60)))
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .pt_1()
-                .child(widgets::mono(11.).text_color(theme::text()).child("total visits"))
-                .child(widgets::mono(11.).text_color(theme::accent_ink()).child(week.len().to_string())),
-        )
+        .child(sep())
+        .child(cell("visits", week.len().to_string(), theme::accent_ink(), None))
+        .child(cell("live", count(HistoryKind::Stream).to_string(), theme::text(), None))
+        .child(cell("vods", count(HistoryKind::Vod).to_string(), theme::text(), None))
+        .child(cell("clips", count(HistoryKind::Clip).to_string(), theme::text(), None))
+        .child(sep())
+        .child(cell("usual", usual, theme::text(), Some(150.)))
+        .child(cell("mostly", mostly, theme::text(), Some(170.)))
+        .child(cell("last", last, theme::text(), Some(150.)))
 }

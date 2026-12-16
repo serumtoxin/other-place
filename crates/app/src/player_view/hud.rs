@@ -225,8 +225,10 @@ impl PlayerView {
                     .id("vod-muted-banner")
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
+                    .min_w_0()
                     .max_w(px(620.))
+                    .overflow_hidden()
                     .px_3()
                     .py_1p5()
                     .rounded(theme::radius_sm())
@@ -234,14 +236,16 @@ impl PlayerView {
                     .border(theme::border_px())
                     .border_color(if in_muted { theme::danger() } else { theme::danger().opacity(0.65) })
                     .text_xs()
+                    .line_height(px(16.))
                     .text_color(theme::on_media())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(icon("volume-x").size_3p5().text_color(theme::danger()))
-                    .child(div().flex_1().child(message))
+                    .child(icon("volume-x").size_3p5().flex_none().text_color(theme::danger()))
+                    .child(div().flex_initial().min_w_0().overflow_hidden().child(message))
                     .child(
-                        widgets::icon_button(
+                        widgets::icon_button_sm_tinted(
                             "dismiss-muted-warning",
                             "x",
+                            theme::on_media(),
                             cx.listener(|this, _, _, cx| {
                                 this.mute_warning_dismissed = true;
                                 cx.notify();

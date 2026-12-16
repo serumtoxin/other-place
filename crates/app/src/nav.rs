@@ -17,6 +17,7 @@ pub enum NavRequest {
     WatchInNewTab(WatchInfo),
     ResumeWatch,
     AddStream(String),
+    OpenChatTab(String),
     Back,
 }
 

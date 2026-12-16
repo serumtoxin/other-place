@@ -1,9 +1,10 @@
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
 use crate::nav::{self, NavRequest};
+use crate::pages::cards::{self, StreamerMenu};
 use crate::player_view::WatchInfo;
 use crate::state::AppState;
 use crate::theme;
@@ -22,6 +23,7 @@ pub enum ActivePage {
 
 pub struct Sidebar {
     app_state: Entity<AppState>,
+    menu: Option<StreamerMenu>,
     pub active: ActivePage,
     pub force_collapsed: bool,
     pub squeezed: bool,
@@ -31,7 +33,7 @@ impl Sidebar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let app_state = AppState::global(cx);
         cx.observe(&app_state, |_, _, cx| cx.notify()).detach();
-        Self { app_state, active: ActivePage::Browse, force_collapsed: false, squeezed: false }
+        Self { app_state, menu: None, active: ActivePage::Browse, force_collapsed: false, squeezed: false }
     }
 }
 
@@ -99,8 +101,24 @@ impl Sidebar {
     fn live_index(&self, rows: Vec<LiveRow>, collapsed: bool, title: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let count = rows.len();
         let app_state = self.app_state.clone();
+        let this = cx.entity();
+        let menu = self.menu.clone().map(|m| {
+            let this = this.clone();
+            cards::render_streamer_menu(
+                "sidebar-streamer-menu",
+                m,
+                move |cx| {
+                    this.update(cx, |s, cx| {
+                        s.menu = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
         div()
             .id("sidebar")
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -142,6 +160,10 @@ impl Sidebar {
                             thumbnail: r.thumbnail.clone(),
                             start: 0.0,
                         };
+                        let menu_login = r.login.clone();
+                        let menu_name = r.name.clone();
+                        let menu_uid = r.user_id.clone();
+                        let menu_info = info.clone();
                         let tip_title = SharedString::from(format!("{} — {}", r.name, r.game));
                         let tip_body = SharedString::from(r.title.clone());
                         div()
@@ -170,6 +192,17 @@ impl Sidebar {
                                 .child(widgets::mono(10.5).text_color(theme::text_muted()).child(widgets::format_count(r.viewers)))
                             })
                             .tooltip(move |_, cx| Tooltip::with_subtitle(tip_title.clone(), tip_body.clone(), cx))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.menu = Some(StreamerMenu {
+                                    position: ev.position,
+                                    login: menu_login.clone(),
+                                    name: menu_name.clone(),
+                                    live: Some(menu_info.clone()),
+                                    user_id: menu_uid.clone(),
+                                });
+                                cx.notify();
+                            }))
                             .map(|d| nav::middle_click_new_tab(d, info.clone()))
                             .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
                     })),
@@ -200,6 +233,7 @@ impl Sidebar {
                         })),
                 )
             })
+            .children(menu)
             .into_any_element()
     }
 }

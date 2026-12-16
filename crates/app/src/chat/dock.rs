@@ -306,7 +306,22 @@ impl ChatDock {
         let id = self.tabs(cx).iter().map(|t| t.id).max().unwrap_or(0) + 1;
         self.update_tabs(cx, |tabs| tabs.push(ChatTab { id, channels, name: None }));
         self.selected = self.tab_count(cx) - 1;
+        self.following_playback = false;
         cx.notify();
+    }
+
+    pub fn open_channel_tab(&mut self, channel: &str, cx: &mut Context<Self>) {
+        let channels = normalize_channels(channel);
+        if channels.is_empty() {
+            return;
+        }
+        if let Some(i) = self.tabs(cx).iter().position(|t| t.channels == channels) {
+            self.selected = i + 1;
+            self.following_playback = false;
+            cx.notify();
+            return;
+        }
+        self.add_tab(channel, cx);
     }
 
     fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {

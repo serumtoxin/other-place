@@ -120,6 +120,10 @@ impl WatchPage {
     }
 
     pub fn open(&mut self, info: WatchInfo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((pos, slot_ix, _)) = self.find_watch_tab(&info, cx) {
+            self.activate_existing_tab(pos, slot_ix, &info, window, cx);
+            return;
+        }
         self.show_main_tab(cx);
         self.open_here(info, true, window, cx);
     }

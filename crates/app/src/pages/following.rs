@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::*, px,
+    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::*, px,
 };
 use twitch::helix::Stream;
 
@@ -55,6 +55,7 @@ pub struct FollowingPage {
     app_state: Entity<AppState>,
     filter: Entity<TextInput>,
     renaming: Option<(u64, Entity<TextInput>, Subscription)>,
+    menu: Option<cards::StreamerMenu>,
     _subs: Vec<Subscription>,
 }
 
@@ -66,7 +67,7 @@ impl FollowingPage {
             cx.observe(&app_state, |_, _, cx| cx.notify()),
             cx.observe(&filter, |_, _, cx| cx.notify()),
         ];
-        Self { app_state, filter, renaming: None, _subs: subs }
+        Self { app_state, filter, renaming: None, menu: None, _subs: subs }
     }
 
     fn update_following(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::settings::FollowingSettings)) {
@@ -121,7 +122,10 @@ impl FollowingPage {
         .when(favorite, |b| b.bg(theme::marker()))
         .tooltip(move |_, cx| widgets::Tooltip::view(if favorite { "Unpin from favorites" } else { "Pin to favorites" }, cx));
 
-        let base = if let Some(s) = &ch.live {
+        let menu_login = ch.login.clone();
+        let menu_name = ch.name.clone();
+        let menu_uid = ch.id.clone();
+        let (base, menu_live) = if let Some(s) = &ch.live {
             let info = WatchInfo {
                 kind: HistoryKind::Stream,
                 id: s.user_login.clone(),
@@ -133,34 +137,52 @@ impl FollowingPage {
                 thumbnail: s.thumbnail(440, 248),
                 start: 0.0,
             };
-            div()
-                .id(SharedStr::from(format!("follow-live-{}", ch.id)))
-                .relative()
-                .p_1()
-                .rounded(theme::radius_sm())
-                .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at)))
-                .child(div().absolute().top_3().right_3().flex().gap_1().child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx).bg(theme::overlay())).child(star))
+            let menu_info = info.clone();
+            (
+                div()
+                    .id(SharedStr::from(format!("follow-live-{}", ch.id)))
+                    .relative()
+                    .p_1()
+                    .rounded(theme::radius_sm())
+                    .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at)))
+                    .child(div().absolute().top_3().right_3().flex().gap_1().child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx).bg(theme::overlay())).child(star)),
+                Some(menu_info),
+            )
         } else {
             let login = ch.login.clone();
-            div()
-                .id(SharedStr::from(format!("follow-off-{}", ch.id)))
-                .w(px(cards::fit_column(230.)))
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_1p5()
-                .cursor_pointer()
-                .border_b(theme::border_px())
-                .border_color(theme::border())
-                .font_family(theme::mono_font())
-                .hover(|s| s.bg(theme::surface_2()))
-                .child(widgets::avatar(ch.avatar.clone(), px(28.)).opacity(0.8))
-                .child(widgets::fit_name("name", ch.name.clone()).flex_1().min_w_0().text_sm().text_color(theme::text_muted()))
-                .child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx))
-                .child(star)
-                .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone())))
+            (
+                div()
+                    .id(SharedStr::from(format!("follow-off-{}", ch.id)))
+                    .w(px(cards::fit_column(230.)))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p_1p5()
+                    .cursor_pointer()
+                    .border_b(theme::border_px())
+                    .border_color(theme::border())
+                    .font_family(theme::mono_font())
+                    .hover(|s| s.bg(theme::surface_2()))
+                    .child(widgets::avatar(ch.avatar.clone(), px(28.)).opacity(0.8))
+                    .child(widgets::fit_name("name", ch.name.clone()).flex_1().min_w_0().text_sm().text_color(theme::text_muted()))
+                    .child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx))
+                    .child(star)
+                    .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone()))),
+                None,
+            )
         };
         self.drop_target(base, section, Some(ch.id.clone()), cx)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.menu = Some(cards::StreamerMenu {
+                    position: ev.position,
+                    login: menu_login.clone(),
+                    name: menu_name.clone(),
+                    live: menu_live.clone(),
+                    user_id: Some(menu_uid.clone()),
+                });
+                cx.notify();
+            }))
             .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             .into_any_element()
     }
@@ -355,6 +377,7 @@ impl Render for FollowingPage {
             .when(is_logged_in, |d| {
                 d.child(widgets::icon_button("refresh", "refresh", move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.refresh_follows(cx));
+                    crate::images::refresh_live_previews(cx);
                 }))
             });
         let header = header.child(controls);
@@ -400,6 +423,7 @@ impl Render for FollowingPage {
                     .child(
                         div().pt_2().child(button("feed-retry", "refresh now", ButtonStyle::Secondary, move |_, _, cx| {
                             app_state.update(cx, |s, cx| s.refresh_follows(cx));
+                            crate::images::refresh_live_previews(cx);
                         })),
                     ),
             );
@@ -463,7 +487,21 @@ impl Render for FollowingPage {
             body = body.child(self.section(FollowSection::Rest, title.into(), rest, if loading { "Loading…" } else { "Nothing here." }, window, cx));
         }
 
-        cards::page("following-page", cards::content().child(header).child(body))
+        let page_entity = cx.entity();
+        let menu = self.menu.clone().map(|m| {
+            cards::render_streamer_menu(
+                "following-streamer-menu",
+                m,
+                move |cx| {
+                    page_entity.update(cx, |p, cx| {
+                        p.menu = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+        cards::page("following-page", cards::content().child(header).child(body)).children(menu)
     }
 }
 

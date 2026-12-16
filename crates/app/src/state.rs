@@ -179,6 +179,7 @@ impl AppState {
             return;
         }
         self.background = background;
+        crate::images::set_background(background, cx);
         if !background {
             self.refresh_live(cx);
             self.refresh_popular(cx);

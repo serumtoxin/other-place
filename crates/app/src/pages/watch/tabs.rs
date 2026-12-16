@@ -144,7 +144,63 @@ impl Parked {
     }
 
     fn same(&self, other: &Parked) -> bool {
-        self.info.kind == other.info.kind && self.info.id.eq_ignore_ascii_case(&other.info.id)
+        matches_watch(&self.info, &other.info)
+    }
+}
+
+pub(super) fn matches_watch(a: &WatchInfo, b: &WatchInfo) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
+    match a.kind {
+        HistoryKind::Stream => a.channel_login.eq_ignore_ascii_case(&b.channel_login),
+        HistoryKind::Vod | HistoryKind::Clip => a.id.eq_ignore_ascii_case(&b.id),
+    }
+}
+
+fn merge_watch_info(dst: &mut WatchInfo, src: &WatchInfo) {
+    if !src.channel_name.is_empty() && (dst.channel_name.is_empty() || dst.channel_name.eq_ignore_ascii_case(&dst.channel_login)) {
+        dst.channel_name = src.channel_name.clone();
+    }
+    if dst.channel_id.is_none() && src.channel_id.is_some() {
+        dst.channel_id = src.channel_id.clone();
+    }
+    if !src.title.is_empty() && (dst.kind == HistoryKind::Stream || dst.title.is_empty()) {
+        dst.title = src.title.clone();
+    }
+    if !src.game.is_empty() && (dst.kind == HistoryKind::Stream || dst.game.is_empty()) {
+        dst.game = src.game.clone();
+    }
+    if !src.thumbnail.is_empty() && (dst.kind == HistoryKind::Stream || dst.thumbnail.is_empty()) {
+        dst.thumbnail = src.thumbnail.clone();
+    }
+    if dst.kind == HistoryKind::Vod {
+        dst.start = src.start;
+    }
+}
+
+fn find_matching_tab<'a, I>(current_tab: usize, tabs: I, info: &WatchInfo) -> Option<(usize, usize, bool)>
+where
+    I: IntoIterator<Item = (usize, Vec<&'a WatchInfo>)>,
+{
+    let mut solo: Option<(usize, usize)> = None;
+    let mut multi: Option<(usize, usize)> = None;
+    for (pos, streams) in tabs {
+        let Some(slot_ix) = streams.iter().position(|s| matches_watch(s, info)) else {
+            continue;
+        };
+        let is_solo = streams.len() == 1;
+        let target = if is_solo { &mut solo } else { &mut multi };
+        match *target {
+            None => *target = Some((pos, slot_ix)),
+            Some((prev_pos, _)) if pos == current_tab && prev_pos != current_tab => *target = Some((pos, slot_ix)),
+            _ => {}
+        }
+    }
+    if let Some((pos, slot_ix)) = solo {
+        Some((pos, slot_ix, true))
+    } else {
+        multi.map(|(pos, slot_ix)| (pos, slot_ix, false))
     }
 }
 
@@ -268,7 +324,7 @@ impl WatchPage {
             return;
         }
         self.adding = None;
-        let shown = self.park_shown(cx);
+        let shown = self.park_shown(cx).or_else(|| self.parked.take());
         let target = self.tabs.remove(self.hidden_index(pos));
         match shown {
             Some(shown) => {
@@ -278,6 +334,103 @@ impl WatchPage {
             None => self.tab = if pos > self.tab { pos - 1 } else { pos },
         }
         self.show_tab(target, window, cx);
+        self.tabs_changed(cx);
+    }
+
+    pub(super) fn find_watch_tab(&self, info: &WatchInfo, cx: &App) -> Option<(usize, usize, bool)> {
+        let playing = self.slots[0].player.read(cx).info().is_some();
+        let current_streams: Vec<WatchInfo> = if playing {
+            self.slots.iter().filter_map(|s| s.player.read(cx).info().cloned()).collect()
+        } else if let Some(parked) = &self.parked {
+            parked.streams.iter().map(|p| p.info.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        let mut all: Vec<(usize, Vec<&WatchInfo>)> = Vec::with_capacity(self.tab_count());
+        for pos in 0..self.tab_count() {
+            if pos == self.tab {
+                if !current_streams.is_empty() {
+                    all.push((pos, current_streams.iter().collect()));
+                }
+            } else {
+                let h = self.hidden_index(pos);
+                all.push((pos, self.tabs[h].streams.iter().map(|p| &p.info).collect()));
+            }
+        }
+        find_matching_tab(self.tab, all, info)
+    }
+
+    pub(super) fn activate_existing_tab(
+        &mut self,
+        pos: usize,
+        slot_ix: usize,
+        info: &WatchInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adding = None;
+        self.add_search.clear();
+        if pos == self.tab {
+            let playing = self.slots[0].player.read(cx).info().is_some();
+            if playing {
+                let slot_ix = slot_ix.min(self.slots.len().saturating_sub(1));
+                if self.pip.is_some() {
+                    if slot_ix == self.active {
+                        self.exit_pip(cx);
+                    } else if let Some((handle, _)) = self.pip.take() {
+                        handle.update(cx, |_, window, _| window.remove_window()).ok();
+                        self.sync_players(cx);
+                    }
+                }
+                let player_view = self.slots[slot_ix].player.clone();
+                player_view.update(cx, |p, cx| p.update_info(|cur| merge_watch_info(cur, info), cx));
+                if info.kind == HistoryKind::Vod {
+                    let player = player_view.read(cx).player();
+                    if (player.status().position - info.start).abs() > 2.0 {
+                        player.seek(info.start);
+                    }
+                }
+                self.focus_stream(slot_ix, window, cx);
+                ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
+                self.update_chat(window, cx);
+                let fh = self.slots[self.active].player.read(cx).focus_handle(cx);
+                window.focus(&fh, cx);
+                cx.notify();
+                return;
+            }
+            if let Some(mut tab) = self.parked.take() {
+                let slot_ix = slot_ix.min(tab.streams.len().saturating_sub(1));
+                tab.active = slot_ix;
+                if let Some(stream) = tab.streams.get_mut(slot_ix) {
+                    merge_watch_info(&mut stream.info, info);
+                }
+                self.show_tab(tab, window, cx);
+                ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
+                self.update_chat(window, cx);
+                self.tabs_changed(cx);
+                return;
+            }
+        }
+        if pos >= self.tab_count() {
+            return;
+        }
+        let shown = self.park_shown(cx).or_else(|| self.parked.take());
+        let mut target = self.tabs.remove(self.hidden_index(pos));
+        let slot_ix = slot_ix.min(target.streams.len().saturating_sub(1));
+        target.active = slot_ix;
+        if let Some(stream) = target.streams.get_mut(slot_ix) {
+            merge_watch_info(&mut stream.info, info);
+        }
+        match shown {
+            Some(shown) => {
+                self.tabs.insert(if pos < self.tab { self.tab - 1 } else { self.tab }, shown);
+                self.tab = pos;
+            }
+            None => self.tab = if pos > self.tab { pos - 1 } else { pos },
+        }
+        self.show_tab(target, window, cx);
+        ChatDock::global(cx).update(cx, |d, _| d.jump_to_playing());
+        self.update_chat(window, cx);
         self.tabs_changed(cx);
     }
 
@@ -472,11 +625,17 @@ impl WatchPage {
         let into_shown = into == self.tab;
         let moved = self.remove_hidden(from);
         if into_shown {
+            if moved.main {
+                self.main = true;
+            }
             for p in moved.streams {
                 self.add_parked(p, window, cx);
             }
         } else {
             let h = self.hidden_index(if from < into { into - 1 } else { into });
+            if moved.main {
+                self.tabs[h].main = true;
+            }
             for p in moved.streams {
                 if !self.tabs[h].streams.iter().any(|q| q.same(&p)) {
                     self.tabs[h].streams.push(p);
@@ -537,11 +696,16 @@ impl WatchPage {
     }
 
     pub fn open_in_new_tab(&mut self, info: WatchInfo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((pos, slot_ix, true)) = self.find_watch_tab(&info, cx) {
+            self.activate_existing_tab(pos, slot_ix, &info, window, cx);
+            return;
+        }
         if let Some(shown) = self.park_shown(cx).or_else(|| self.parked.take()) {
-            self.tabs.insert(self.tab, shown);
+            self.tabs.insert(self.tab.min(self.tabs.len()), shown);
             self.tab += 1;
         }
-        self.open_here(info, false, window, cx);
+        let main = !self.has_main() && self.tabs.is_empty();
+        self.open_here(info, main, window, cx);
     }
 
     pub fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -924,5 +1088,79 @@ impl WatchPage {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vod(id: &str, login: &str, start: f64) -> WatchInfo {
+        WatchInfo { kind: HistoryKind::Vod, id: id.into(), start, ..WatchInfo::live(login) }
+    }
+
+    fn clip(slug: &str, login: &str) -> WatchInfo {
+        WatchInfo { kind: HistoryKind::Clip, id: slug.into(), ..WatchInfo::live(login) }
+    }
+
+    #[test]
+    fn matches_live_case_insensitively_and_separates_vods_and_clips() {
+        let live_a = WatchInfo::live("StreamerA");
+        let live_a_upper = WatchInfo { channel_login: "STREAMERA".into(), id: "other".into(), ..WatchInfo::live("streamera") };
+        let vod_a = vod("12345", "streamera", 0.0);
+        let clip_a = clip("CoolClip", "streamera");
+
+        assert!(matches_watch(&live_a, &live_a_upper));
+        assert!(!matches_watch(&live_a, &vod_a));
+        assert!(!matches_watch(&live_a, &clip_a));
+        assert!(matches_watch(&vod_a, &vod("12345", "streamera", 90.0)));
+        assert!(!matches_watch(&vod_a, &vod("99999", "streamera", 0.0)));
+        assert!(matches_watch(&clip_a, &clip("coolclip", "streamera")));
+    }
+
+    #[test]
+    fn find_matching_tab_prefers_solo_tab_over_multistream_and_current_over_hidden() {
+        let a = WatchInfo::live("alice");
+        let b = WatchInfo::live("bob");
+        let c = WatchInfo::live("carol");
+
+        // Multistream at pos 0, solo tab at pos 1 -> picks solo tab 1.
+        let found = find_matching_tab(0, vec![(0, vec![&a, &b]), (1, vec![&a])], &a);
+        assert_eq!(found, Some((1, 0, true)));
+
+        // Only multistream contains bob -> picks multistream tab 0, slot 1.
+        let found = find_matching_tab(1, vec![(0, vec![&a, &b]), (1, vec![&c])], &b);
+        assert_eq!(found, Some((0, 1, false)));
+
+        // Duplicate solo tabs -> prefers currently active tab.
+        let found = find_matching_tab(2, vec![(0, vec![&a]), (2, vec![&a])], &a);
+        assert_eq!(found, Some((2, 0, true)));
+
+        // Missing stream -> None.
+        let found = find_matching_tab(0, vec![(0, vec![&a])], &c);
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn merge_watch_info_updates_vod_timestamp_and_fills_missing_metadata() {
+        let mut existing = WatchInfo::live("alice");
+        let incoming = WatchInfo {
+            title: "Playing games".into(),
+            game: "Chess".into(),
+            channel_name: "Alice".into(),
+            channel_id: Some("42".into()),
+            thumbnail: "https://example.com/thumb.jpg".into(),
+            ..WatchInfo::live("alice")
+        };
+        merge_watch_info(&mut existing, &incoming);
+        assert_eq!(existing.title, "Playing games");
+        assert_eq!(existing.game, "Chess");
+        assert_eq!(existing.channel_name, "Alice");
+        assert_eq!(existing.channel_id.as_deref(), Some("42"));
+
+        let mut existing_vod = vod("123", "alice", 10.0);
+        let bookmark = vod("123", "alice", 420.0);
+        merge_watch_info(&mut existing_vod, &bookmark);
+        assert_eq!(existing_vod.start, 420.0);
     }
 }

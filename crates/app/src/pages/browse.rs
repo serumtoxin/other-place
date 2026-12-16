@@ -1,11 +1,11 @@
 use gpui::{
-    AppContext, AsyncApp, Context, Entity, InteractiveElement, IntoElement,
+    AppContext, AsyncApp, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div,
     prelude::*, px,
 };
 use twitch::gql::{Game, StreamCard};
 
-use super::cards::{self, category_card, stream_card};
+use super::cards::{self, StreamerMenu, category_card, stream_card};
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
@@ -29,9 +29,34 @@ pub fn watch_info(s: &StreamCard) -> WatchInfo {
     }
 }
 
-fn stream_grid(id: &'static str, streams: &[StreamCard]) -> impl IntoElement {
+fn stream_menu(pos: gpui::Point<gpui::Pixels>, s: &StreamCard) -> StreamerMenu {
+    StreamerMenu {
+        position: pos,
+        login: s.login.clone(),
+        name: s.display_name.clone(),
+        live: Some(watch_info(s)),
+        user_id: None,
+    }
+}
+
+type MenuCallback = std::rc::Rc<dyn Fn(StreamerMenu, &mut gpui::App)>;
+
+fn stream_grid(
+    id: &'static str,
+    streams: &[StreamCard],
+    on_menu: impl Fn(StreamerMenu, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let on_menu: MenuCallback = std::rc::Rc::new(on_menu);
     div().id(id).flex().flex_wrap().gap_5().children(streams.iter().enumerate().map(|(i, s)| {
-        stream_card(("stream", i), watch_info(s), s.viewers, widgets::uptime(&s.started_at))
+        let card_s = s.clone();
+        let on_menu = on_menu.clone();
+        stream_card(("stream", i), watch_info(s), s.viewers, widgets::uptime(&s.started_at)).on_mouse_down(
+            MouseButton::Right,
+            move |ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                on_menu(stream_menu(ev.position, &card_s), cx);
+            },
+        )
     }))
 }
 
@@ -50,6 +75,7 @@ pub struct BrowsePage {
     found: Vec<Game>,
     searching: bool,
     search_task: Option<Task<()>>,
+    menu: Option<StreamerMenu>,
     _search_sub: Subscription,
 }
 
@@ -73,6 +99,7 @@ impl BrowsePage {
             found: Vec::new(),
             searching: false,
             search_task: None,
+            menu: None,
             _search_sub: sub,
         }
     }
@@ -201,9 +228,29 @@ impl Render for BrowsePage {
                 )
                 .child(self.categories(window, cx))
         } else {
-            editorial(&streams, &games, app_state, switch)
+            let page = cx.entity();
+            editorial(&streams, &games, app_state, switch, move |m, cx| {
+                page.update(cx, |p, cx| {
+                    p.menu = Some(m);
+                    cx.notify();
+                });
+            })
         };
-        return cards::page("browse-page", body);
+        let page = cx.entity();
+        let menu = self.menu.clone().map(|m| {
+            cards::render_streamer_menu(
+                "browse-streamer-menu",
+                m,
+                move |cx| {
+                    page.update(cx, |p, cx| {
+                        p.menu = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+        cards::page("browse-page", body).children(menu)
     }
 }
 
@@ -214,12 +261,13 @@ pub struct CategoryPage {
     streams: Vec<StreamCard>,
     error: Option<String>,
     loading: bool,
+    menu: Option<StreamerMenu>,
 }
 
 impl CategoryPage {
     pub fn new(name: &str, cx: &mut Context<Self>) -> Self {
         let sort = AppState::global(cx).read(cx).settings.browse.category_sort.clone();
-        let mut page = Self { name: name.to_string(), sort, game: None, streams: Vec::new(), error: None, loading: true };
+        let mut page = Self { name: name.to_string(), sort, game: None, streams: Vec::new(), error: None, loading: true, menu: None };
         page.load(cx);
         page
     }
@@ -314,7 +362,10 @@ impl Render for CategoryPage {
                 )
                 .width(px(210.))
             })
-            .child(widgets::icon_button("refresh-cat", "refresh", cx.listener(|this, _, _, cx| this.load(cx))));
+            .child(widgets::icon_button("refresh-cat", "refresh", cx.listener(|this, _, _, cx| {
+                this.load(cx);
+                crate::images::refresh_live_previews(cx);
+            })));
         body = body.child(header);
         body = if let Some(e) = &self.error {
             body.child(widgets::empty_state(e.clone()))
@@ -323,13 +374,40 @@ impl Render for CategoryPage {
         } else if self.streams.is_empty() {
             body.child(widgets::empty_state("No live streams in this category."))
         } else {
-            body.child(stream_grid("category-grid", &self.streams))
+            let page = cx.entity();
+            body.child(stream_grid("category-grid", &self.streams, move |m, cx| {
+                page.update(cx, |p, cx| {
+                    p.menu = Some(m);
+                    cx.notify();
+                });
+            }))
         };
-        cards::page("category-page", body)
+        let page = cx.entity();
+        let menu = self.menu.clone().map(|m| {
+            cards::render_streamer_menu(
+                "category-streamer-menu",
+                m,
+                move |cx| {
+                    page.update(cx, |p, cx| {
+                        p.menu = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+        cards::page("category-page", body).children(menu)
     }
 }
 
-fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>, switch: gpui::Stateful<gpui::Div>) -> gpui::Div {
+fn editorial(
+    streams: &[StreamCard],
+    games: &[Game],
+    app_state: Entity<AppState>,
+    switch: gpui::Stateful<gpui::Div>,
+    on_menu: impl Fn(StreamerMenu, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    let on_menu: MenuCallback = std::rc::Rc::new(on_menu);
     let total: u64 = streams.iter().map(|s| s.viewers).sum();
     let mut body = cards::content().child(
         div()
@@ -361,7 +439,10 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .text_color(theme::text_muted())
                     .hover(|s| s.text_color(theme::text()))
                     .child("↻ refresh")
-                    .on_click(move |_, _, cx| app_state.update(cx, |s, cx| s.refresh_popular(cx))),
+                    .on_click(move |_, _, cx| {
+                        app_state.update(cx, |s, cx| s.refresh_popular(cx));
+                        crate::images::refresh_live_previews(cx);
+                    }),
             ),
     );
     if streams.is_empty() {
@@ -373,6 +454,8 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
     let watch = info.clone();
     let profile = top.login.clone();
     let game = top.game.clone();
+    let hero_s = top.clone();
+    let hero_menu = on_menu.clone();
     let plate_w = cards::fit_column(460.);
     body = body.child(
         div()
@@ -392,6 +475,10 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     .border_color(theme::border())
                     .cursor_pointer()
                     .child(widgets::framed_img(top.thumbnail.replace("440x248", "1280x720"), theme::radius_md(), theme::border_w()))
+                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        hero_menu(stream_menu(ev.position, &hero_s), cx);
+                    })
                     .map(|d| nav::middle_click_new_tab(d, info.clone()))
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone()))),
             )
@@ -451,6 +538,8 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
             .child(div().pb_3().child(widgets::section_title("drop in next")))
             .children(next.into_iter().enumerate().map(|(i, s)| {
                 let info = watch_info(s);
+                let row_s = s.clone();
+                let row_menu = on_menu.clone();
                 div()
                     .id(("next", i))
                     .flex()
@@ -487,6 +576,10 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                     )
                     .when(roomy, |d| d.child(widgets::fit_text("game", s.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(11.)).w(px(180.)).flex_none().text_color(theme::text_dim())))
                     .child(widgets::mono(11.5).w(px(70.)).flex_none().flex().justify_end().text_color(theme::text_muted()).child(widgets::format_count(s.viewers)))
+                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        row_menu(stream_menu(ev.position, &row_s), cx);
+                    })
                     .map(|d| nav::middle_click_new_tab(d, info.clone()))
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
             })),
@@ -537,7 +630,7 @@ fn editorial(streams: &[StreamCard], games: &[Game], app_state: Entity<AppState>
                 .flex_col()
                 .gap_5()
                 .child(widgets::section_title("more rooms, open now"))
-                .child(stream_grid("browse-grid", &streams[9..])),
+                .child(stream_grid("browse-grid", &streams[9..], move |m, cx| on_menu(m, cx))),
         );
     }
     body

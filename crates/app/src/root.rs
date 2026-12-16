@@ -286,9 +286,23 @@ impl Root {
                 if self.route == Route::Watch || self.watch.read(cx).in_pip() {
                     self.watch.update(cx, |w, cx| w.add_stream(&login, window, cx));
                     self.set_route(Route::Watch, true, window, cx);
+                } else if self.watch.read(cx).has_tabs(cx) {
+                    self.set_route(Route::Watch, true, window, cx);
+                    self.watch.update(cx, |w, cx| {
+                        w.resume(window, cx);
+                        w.add_stream(&login, window, cx);
+                    });
                 } else {
                     self.navigate(NavRequest::Watch(WatchInfo::live(&login)), window, cx);
                 }
+            }
+            NavRequest::OpenChatTab(login) => {
+                let app = AppState::global(cx);
+                if !app.read(cx).settings.layout.chat_visible {
+                    app.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.chat_visible = true));
+                }
+                crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.open_channel_tab(&login, cx));
+                cx.notify();
             }
             NavRequest::Back => self.go_back(&GoBack, window, cx),
         }

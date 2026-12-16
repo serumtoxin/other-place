@@ -17,6 +17,13 @@ const DECODED_BUDGET: usize = 24 << 20;
 const RAW_BUDGET: usize = 12 << 20;
 const IDLE: Duration = Duration::from_secs(90);
 const CHECK_EVERY: Duration = Duration::from_secs(20);
+const LIVE_PREVIEW_TTL: Duration = Duration::from_secs(120);
+const MIN_MANUAL_REFRESH_GAP: Duration = Duration::from_secs(2);
+const MAX_LIVE_REFRESHES: usize = 6;
+
+fn is_live_preview(url: &str) -> bool {
+    url.contains("/previews-ttv/live_user_")
+}
 
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
 
@@ -29,6 +36,10 @@ struct Item {
     state: State,
     seen: u64,
     used: Instant,
+    fetched: Instant,
+    epoch: u64,
+    live_preview: bool,
+    refreshing: bool,
     bytes: usize,
     waiting: SmallVec<[EntityId; 2]>,
 }
@@ -43,6 +54,10 @@ pub struct ImageStore {
     stamp: u64,
     painted: u64,
     sweeping: bool,
+    live_epoch: u64,
+    background: bool,
+    in_flight_refreshes: usize,
+    refresh_queue: VecDeque<(u64, Resource)>,
 }
 
 thread_local! {
@@ -64,19 +79,46 @@ pub fn init(cx: &mut App) {
         stamp: 0,
         painted: 0,
         sweeping: false,
+        live_epoch: 0,
+        background: false,
+        in_flight_refreshes: 0,
+        refresh_queue: VecDeque::new(),
     });
     STORE.with_borrow_mut(|s| *s = Some(store.clone()));
     let weak = store.downgrade();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(CHECK_EVERY).await;
-            let Ok(idle) = weak.update(cx, |s, _| s.has_idle()) else { break };
+            let Ok((idle, stale_live)) = weak.update(cx, |s, _| (s.has_idle(), s.has_stale_live_preview())) else { break };
             if idle {
                 ImageStore::sweep(weak.clone(), cx).await;
+            } else if stale_live {
+                weak.update(cx, |_, cx| cx.refresh_windows()).ok();
             }
         }
     })
     .detach();
+}
+
+pub fn refresh_live_previews(cx: &mut App) {
+    if let Some(store) = store() {
+        store.update(cx, |s, cx| {
+            s.live_epoch = s.live_epoch.wrapping_add(1);
+            cx.refresh_windows();
+        });
+    }
+}
+
+pub fn set_background(background: bool, cx: &mut App) {
+    if let Some(store) = store() {
+        store.update(cx, |s, cx| {
+            let was = s.background;
+            s.background = background;
+            if was && !background && s.has_stale_live_preview() {
+                cx.refresh_windows();
+            }
+        });
+    }
 }
 
 pub fn stop() {
@@ -112,6 +154,71 @@ pub fn painted() -> impl IntoElement {
 impl ImageStore {
     fn has_idle(&self) -> bool {
         !self.sweeping && self.items.values().any(|it| it.used.elapsed() >= IDLE)
+    }
+
+    fn has_stale_live_preview(&self) -> bool {
+        !self.background
+            && self.items.values().any(|it| {
+                it.live_preview
+                    && !it.refreshing
+                    && matches!(it.state, State::Ready(_))
+                    && it.used.elapsed() < IDLE
+                    && (it.epoch != self.live_epoch || it.fetched.elapsed() >= LIVE_PREVIEW_TTL)
+            })
+    }
+
+    fn pump_refreshes(&mut self, cx: &mut App) {
+        let Some(store) = store() else { return };
+        while self.in_flight_refreshes < MAX_LIVE_REFRESHES {
+            let Some((key, resource)) = self.refresh_queue.pop_front() else { break };
+            let Some(item) = self.items.get(&key) else { continue };
+            if !item.refreshing {
+                continue;
+            }
+            let epoch = self.live_epoch;
+            self.in_flight_refreshes += 1;
+            let task = fetch(resource, None, cx);
+            let store = store.clone();
+            cx.spawn(async move |cx| {
+                let (result, _) = task.await;
+                store.update(cx, |s, cx| s.finish_refresh(key, epoch, result, cx));
+            })
+            .detach();
+        }
+    }
+
+    fn finish_refresh(&mut self, key: u64, epoch: u64, result: Loaded, cx: &mut Context<Self>) {
+        self.in_flight_refreshes = self.in_flight_refreshes.saturating_sub(1);
+        if let Some(item) = self.items.get_mut(&key) {
+            item.refreshing = false;
+            item.fetched = Instant::now();
+            item.epoch = epoch;
+            match result {
+                Ok(new_image) => {
+                    let bytes = decoded_size(&new_image);
+                    let old = std::mem::replace(&mut item.state, State::Ready(Ok(new_image)));
+                    self.decoded = self.decoded.saturating_sub(item.bytes) + bytes;
+                    item.bytes = bytes;
+                    if let State::Ready(Ok(old_image)) = old {
+                        cx.drop_image(old_image, None);
+                    }
+                    let app: &mut App = cx;
+                    for view in std::mem::take(&mut item.waiting) {
+                        app.notify(view);
+                    }
+                }
+                Err(err) => {
+                    if matches!(item.state, State::Ready(Err(_))) {
+                        item.state = State::Ready(Err(err));
+                    }
+                    item.waiting.clear();
+                }
+            }
+        }
+        self.pump_refreshes(cx);
+        if self.decoded > self.limit && !self.sweeping {
+            cx.spawn(async move |this, cx| Self::sweep(this, cx).await).detach();
+        }
     }
 
     async fn sweep(this: WeakEntity<Self>, cx: &mut AsyncApp) {
@@ -158,6 +265,8 @@ impl ImageStore {
         let Some(item) = self.items.get_mut(&key) else { return };
         let bytes = result.as_ref().map_or(0, |img| decoded_size(img));
         item.bytes = bytes;
+        item.fetched = Instant::now();
+        item.epoch = self.live_epoch;
         item.state = State::Ready(result);
         self.decoded += bytes;
         let app: &mut App = cx;
@@ -203,25 +312,56 @@ impl ImageCache for ImageStore {
             h.finish()
         };
         let stamp = self.stamp;
+        let live_epoch = self.live_epoch;
+        let background = self.background;
         if let Some(item) = self.items.get_mut(&key) {
             item.seen = stamp;
             item.used = Instant::now();
-            return match &item.state {
-                State::Ready(result) => Some(result.clone()),
+            match &item.state {
+                State::Ready(result) => {
+                    let result = result.clone();
+                    let due = item.live_preview
+                        && !item.refreshing
+                        && !background
+                        && (item.fetched.elapsed() >= LIVE_PREVIEW_TTL
+                            || (item.epoch != live_epoch && item.fetched.elapsed() >= MIN_MANUAL_REFRESH_GAP));
+                    if due {
+                        item.refreshing = true;
+                        let view = window.current_view();
+                        if !item.waiting.contains(&view) {
+                            item.waiting.push(view);
+                        }
+                        self.refresh_queue.push_back((key, resource.clone()));
+                        self.pump_refreshes(cx);
+                    }
+                    return Some(result);
+                }
                 State::Loading => {
                     let view = window.current_view();
                     if !item.waiting.contains(&view) {
                         item.waiting.push(view);
                     }
-                    None
+                    return None;
                 }
-            };
+            }
         }
-        let raw = self.take_raw(key);
+        let live_preview = matches!(resource, Resource::Uri(uri) if is_live_preview(uri.as_ref()));
+        let raw = if live_preview { None } else { self.take_raw(key) };
         let task = fetch(resource.clone(), raw, cx);
+        let now = Instant::now();
         self.items.insert(
             key,
-            Item { state: State::Loading, seen: stamp, used: Instant::now(), bytes: 0, waiting: smallvec![window.current_view()] },
+            Item {
+                state: State::Loading,
+                seen: stamp,
+                used: now,
+                fetched: now,
+                epoch: live_epoch,
+                live_preview,
+                refreshing: false,
+                bytes: 0,
+                waiting: smallvec![window.current_view()],
+            },
         );
         let store = store()?;
         cx.spawn(async move |cx| {
@@ -257,7 +397,7 @@ fn fetch(resource: Resource, raw: Option<Arc<[u8]>>, cx: &mut App) -> Task<(Load
             },
         };
         let image = decode(&bytes).map(Arc::new).map_err(|e| ImageCacheError::Other(Arc::new(e)));
-        let keep = image.is_ok() && !crate::http::cacheable(&uri);
+        let keep = image.is_ok() && !crate::http::cacheable(&uri) && !is_live_preview(&uri);
         (image, keep.then_some(bytes))
     })
 }
@@ -297,4 +437,18 @@ fn decode(bytes: &[u8]) -> anyhow::Result<RenderImage> {
         _ => smallvec![bgra(Frame::new(image::load_from_memory_with_format(bytes, format)?.into_rgba8()))],
     };
     Ok(RenderImage::new(frames))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_twitch_live_stream_previews_only() {
+        assert!(is_live_preview("https://static-cdn.jtvnw.net/previews-ttv/live_user_shroud-440x248.jpg"));
+        assert!(is_live_preview("https://static-cdn.jtvnw.net/previews-ttv/live_user_shroud-1280x720.jpg"));
+        assert!(!is_live_preview("https://static-cdn.jtvnw.net/jtv_user_pictures/abc-profile_image-70x70.png"));
+        assert!(!is_live_preview("https://static-cdn.jtvnw.net/ttv-boxart/509658-285x380.jpg"));
+        assert!(!is_live_preview("https://static-cdn.jtvnw.net/cf_vods/d2nvs31859zcd8/foo/thumb/thumb0-440x248.jpg"));
+    }
 }

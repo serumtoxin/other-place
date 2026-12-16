@@ -31,7 +31,6 @@ pub struct TopBar {
     pub active: ActivePage,
     pub watching: bool,
     _subs: Vec<Subscription>,
-    _clock: Task<()>,
 }
 
 impl TopBar {
@@ -44,13 +43,6 @@ impl TopBar {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
         ];
-        let clock = cx.spawn(async move |this: WeakEntity<TopBar>, cx: &mut AsyncApp| loop {
-            let secs = 60 - chrono::Local::now().timestamp() % 60;
-            cx.background_executor().timer(Duration::from_secs(secs as u64)).await;
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
-                break;
-            }
-        });
         Self {
             search,
             results: Vec::new(),
@@ -63,7 +55,6 @@ impl TopBar {
             active: ActivePage::Browse,
             watching: false,
             _subs: subs,
-            _clock: clock,
         }
     }
 
@@ -156,7 +147,6 @@ impl TopBar {
         let focused = self.search.read(cx).is_focused(window);
         let state = self.app_state.read(cx);
         let me = state.me.clone();
-        let clock = chrono::Local::now().format("%H:%M").to_string();
         let results_w = 420_f32.min((f32::from(window.viewport_size().width) - 40.).max(240.));
 
         let results = (self.open && !self.results.is_empty()).then(|| {
@@ -216,7 +206,7 @@ impl TopBar {
         let mark_w = f32::from(crate::app_icon::size(mark_height(chrome), mark_height(chrome)).width);
         let name_chars = me.as_ref().map(|m| unicode_segmentation::UnicodeSegmentation::graphemes(widgets::shorten_name(&m.login).as_ref(), true).count());
         let fit = Fit::pick(width, left_pad(chrome), mark_w, right, name_chars, self.watching);
-        self.masthead(chrome, fit, window, focused, me, clock, results, cx)
+        self.masthead(chrome, fit, window, focused, me, results, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -227,7 +217,6 @@ impl TopBar {
         window: &Window,
         focused: bool,
         me: Option<twitch::helix::User>,
-        clock: String,
         results: Option<gpui::Stateful<gpui::Div>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -380,7 +369,6 @@ impl TopBar {
                     .when(!fit.chat_label, |d| d.tooltip(|_, cx| Tooltip::view("Toggle chat", cx)))
                     .on_click(|_, _, cx| nav::navigate(cx, NavRequest::ToggleChat)),
             )
-            .when(fit.clock, |d| d.child(widgets::mono(12.).flex_none().text_color(theme::text_dim()).child(clock)))
             .child(match me {
                 Some(me) => {
                     let login = me.login.clone();
@@ -435,7 +423,6 @@ struct Fit {
     nav_gap: f32,
     separator: bool,
     wordmark: bool,
-    clock: bool,
     back_label: bool,
     search: Option<f32>,
     account_name: bool,
@@ -446,26 +433,24 @@ const fn tier(
     gap: f32,
     nav_gap: f32,
     wordmark: bool,
-    clock: bool,
     back_label: bool,
     search: Option<f32>,
     account_name: bool,
     chat_label: bool,
 ) -> Fit {
-    Fit { gap, nav_gap, separator: gap > 16., wordmark, clock, back_label, search, account_name, chat_label }
+    Fit { gap, nav_gap, separator: gap > 16., wordmark, back_label, search, account_name, chat_label }
 }
 
-const FITS: [Fit; 10] = [
-    tier(24., 20., true, true, true, Some(240.), true, true),
-    tier(24., 20., true, false, true, Some(240.), true, true),
-    tier(24., 20., true, false, true, Some(170.), true, true),
-    tier(24., 20., false, false, true, Some(170.), true, true),
-    tier(24., 20., false, false, false, Some(170.), true, true),
-    tier(24., 20., false, false, false, None, true, true),
-    tier(16., 14., false, false, false, None, true, true),
-    tier(16., 14., false, false, false, None, false, true),
-    tier(12., 8., false, false, false, None, false, true),
-    tier(8., 6., false, false, false, None, false, false),
+const FITS: [Fit; 9] = [
+    tier(24., 20., true, true, Some(240.), true, true),
+    tier(24., 20., true, true, Some(170.), true, true),
+    tier(24., 20., false, true, Some(170.), true, true),
+    tier(24., 20., false, false, Some(170.), true, true),
+    tier(24., 20., false, false, None, true, true),
+    tier(16., 14., false, false, None, true, true),
+    tier(16., 14., false, false, None, false, true),
+    tier(12., 8., false, false, None, false, true),
+    tier(8., 6., false, false, None, false, false),
 ];
 
 impl Fit {
@@ -485,7 +470,6 @@ impl Fit {
             Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
             Some(self.search.unwrap_or(28.)),
             Some(if self.chat_label { 6. + 6. + 4. * MONO_12_5 } else { 14. }),
-            self.clock.then_some(5. * MONO_12_5),
             Some(match account {
                 Some(chars) if self.account_name => 22. + 8. + ((1 + chars) as f32 * MONO_12_5).min(ACCOUNT_NAME_MAX),
                 Some(_) => 22.,
@@ -772,7 +756,7 @@ mod tests {
 
     fn tier_of(width: f32, right: f32, account: Option<usize>, watching: bool) -> usize {
         let fit = Fit::pick(width, 3., 42., right, account, watching);
-        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.clock == fit.clock && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label).unwrap()
+        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label).unwrap()
     }
 
     #[test]
