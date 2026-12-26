@@ -126,7 +126,7 @@ impl SettingsPage {
                     div()
                         .text_sm()
                         .text_color(theme::text_muted())
-                        .child("Log in to see who you follow, use your emotes and send chat messages."),
+                        .child("Log in to see who you follow, search channels and categories, use your emotes and send chat messages."),
                 ));
                 rows.push(r.block(match &login {
                     LoginState::AwaitingCode(code) => {

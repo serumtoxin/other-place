@@ -321,10 +321,13 @@ pub struct HelixEmote {
     pub owner_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct SearchChannel {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub broadcaster_login: String,
+    #[serde(default)]
     pub display_name: String,
     #[serde(default)]
     pub is_live: bool,
@@ -334,6 +337,55 @@ pub struct SearchChannel {
     pub title: String,
     #[serde(default)]
     pub game_name: String,
+}
+
+/// A channel search row as the app displays it (Helix `search/channels`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelResult {
+    pub login: String,
+    pub display_name: String,
+    pub avatar: String,
+    pub live: bool,
+    pub game: String,
+}
+
+impl SearchChannel {
+    pub fn into_result(self) -> Option<ChannelResult> {
+        let login = self.broadcaster_login.trim().to_lowercase();
+        if login.is_empty() {
+            return None;
+        }
+        let display_name = if self.display_name.trim().is_empty() {
+            login.clone()
+        } else {
+            self.display_name
+        };
+        Some(ChannelResult {
+            login,
+            display_name,
+            avatar: self.thumbnail_url,
+            live: self.is_live,
+            game: self.game_name,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct SearchCategory {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub box_art_url: String,
+}
+
+impl SearchCategory {
+    pub fn box_art(&self, width: u32, height: u32) -> String {
+        self.box_art_url
+            .replace("{width}", &width.to_string())
+            .replace("{height}", &height.to_string())
+    }
 }
 
 #[derive(Deserialize)]
@@ -352,11 +404,14 @@ struct Pagination {
 pub struct Helix {
     http: reqwest::Client,
     token: Token,
+    base: String,
 }
+
+const HELIX_API: &str = "https://api.twitch.tv/helix";
 
 impl Helix {
     pub fn new(http: reqwest::Client, token: Token) -> Self {
-        Self { http, token }
+        Self { http, token, base: HELIX_API.to_string() }
     }
 
     pub fn token(&self) -> &Token {
@@ -408,7 +463,7 @@ impl Helix {
     async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<Page<T>> {
         let resp = self
             .http
-            .get(format!("https://api.twitch.tv/helix/{path}"))
+            .get(format!("{}/{path}", self.base))
             .query(query)
             .header("Client-Id", &self.token.client_id)
             .bearer_auth(self.token.access_token.trim_start_matches("oauth:"))
@@ -560,13 +615,141 @@ impl Helix {
             .await?
             .data)
     }
+
+    pub async fn search_categories(&self, query: &str) -> Result<Vec<SearchCategory>> {
+        Ok(self
+            .get::<Vec<SearchCategory>>("search/categories", &[("query", query.to_string()), ("first", "20".into())])
+            .await?
+            .data)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::oneshot;
+
     #[test]
     fn durations() {
         assert_eq!(super::parse_twitch_duration("3h8m33s"), 11313.0);
         assert_eq!(super::parse_twitch_duration("45s"), 45.0);
+    }
+
+    fn token() -> Token {
+        Token {
+            client_id: "client-id".into(),
+            access_token: "oauth:token".into(),
+            refresh_token: None,
+            user_id: "1".into(),
+            login: "me".into(),
+            scopes: Vec::new(),
+        }
+    }
+
+    async fn serve(status: &str, body: &str) -> (Helix, oneshot::Receiver<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = socket.read(&mut buf).await.unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        let helix = Helix { http: reqwest::Client::new(), token: token(), base: format!("http://{addr}") };
+        (helix, rx)
+    }
+
+    #[tokio::test]
+    async fn search_channels_parses_live_and_offline_results() {
+        let body = r#"{"data":[
+            {"id":"1","broadcaster_login":"Lirik","display_name":"LIRIK","game_name":"Just Chatting","title":"live","thumbnail_url":"https://example/pfp.png","is_live":true},
+            {"id":"2","broadcaster_login":"offline_friend","display_name":"","game_name":"","thumbnail_url":"","is_live":false}
+        ]}"#;
+        let (helix, rx) = serve("200 OK", body).await;
+        let found = helix.search_channels("lirik").await.unwrap();
+        assert_eq!(found.len(), 2);
+        let live = found[0].clone().into_result().unwrap();
+        assert_eq!(live.login, "lirik");
+        assert_eq!(live.display_name, "LIRIK");
+        assert_eq!(live.avatar, "https://example/pfp.png");
+        assert!(live.live);
+        assert_eq!(live.game, "Just Chatting");
+        let offline = found[1].clone().into_result().unwrap();
+        assert!(!offline.live);
+        assert_eq!(offline.display_name, "offline_friend");
+        let req = rx.await.unwrap();
+        assert!(req.starts_with("GET /search/channels?"), "{req}");
+        assert!(req.contains("query=lirik"), "{req}");
+        assert!(req.contains("first=20"), "{req}");
+        assert!(req.to_lowercase().contains("authorization: bearer token"), "{req}");
+        assert!(req.to_lowercase().contains("client-id: client-id"), "{req}");
+    }
+
+    #[tokio::test]
+    async fn search_channels_empty_response_is_empty_not_an_error() {
+        let (helix, _rx) = serve("200 OK", r#"{"data":[]}"#).await;
+        let found = helix.search_channels("nobodyhere").await.unwrap();
+        assert!(found.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_channels_http_error_is_an_error_not_empty_results() {
+        let (helix, _rx) = serve("401 Unauthorized", r#"{"error":"Unauthorized","status":401,"message":"Invalid OAuth token"}"#).await;
+        let err = helix.search_channels("lirik").await.unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("search/channels"), "{text}");
+        assert!(text.contains("401 Unauthorized"), "{text}");
+        assert!(text.contains("Invalid OAuth token"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn search_channels_invalid_json_is_an_error() {
+        let (helix, _rx) = serve("200 OK", "not json").await;
+        assert!(helix.search_channels("lirik").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn search_categories_parses_and_sizes_box_art() {
+        let body = r#"{"data":[
+            {"id":"509658","name":"Just Chatting","box_art_url":"https://static-cdn.jtvnw.net/ttv-boxart/509658-{width}x{height}.jpg"},
+            {"id":"","name":"","box_art_url":""}
+        ]}"#;
+        let (helix, rx) = serve("200 OK", body).await;
+        let found = helix.search_categories("just chat").await.unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].id, "509658");
+        assert_eq!(found[0].name, "Just Chatting");
+        assert_eq!(found[0].box_art(188, 250), "https://static-cdn.jtvnw.net/ttv-boxart/509658-188x250.jpg");
+        let req = rx.await.unwrap();
+        assert!(req.starts_with("GET /search/categories?"), "{req}");
+        assert!(req.contains("query=just"), "{req}");
+    }
+
+    #[tokio::test]
+    async fn search_categories_http_error_is_an_error() {
+        let (helix, _rx) = serve("500 Internal Server Error", r#"{"error":"Internal Server Error","status":500,"message":"boom"}"#).await;
+        assert!(helix.search_categories("fortnite").await.is_err());
+    }
+
+    #[test]
+    fn blank_channel_logins_are_skipped() {
+        let blank = SearchChannel {
+            id: "1".into(),
+            broadcaster_login: "  ".into(),
+            display_name: "Someone".into(),
+            is_live: false,
+            thumbnail_url: String::new(),
+            title: String::new(),
+            game_name: String::new(),
+        };
+        assert!(blank.into_result().is_none());
     }
 }

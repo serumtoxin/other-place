@@ -10,6 +10,7 @@ use gpui::{
 use super::view::{ChatSource, ChatView, ChatViewEvent};
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
+use crate::search::SearchStatus;
 use crate::settings::ChatTab;
 use crate::state::AppState;
 use crate::theme;
@@ -499,7 +500,7 @@ impl ChatDock {
             InputEvent::Changed => {
                 let text = input.read(cx).text().to_string();
                 let token = channel_search::last_token(&text).1.to_string();
-                this.add_search.query(&token, cx, |this, results| this.add_search.set_results(results));
+                this.add_search.query(&token, cx, |this, outcome| this.add_search.finish(outcome));
                 cx.notify();
             }
             InputEvent::Down => {
@@ -759,7 +760,15 @@ impl ChatDock {
         let searching = !token.is_empty();
         let results = if searching { self.add_search.results().to_vec() } else { Vec::new() };
         let selected = self.add_search.selected();
-        let loading = self.add_search.loading();
+        let status = self.add_search.status();
+        let notice = if searching { self.add_search.notice("Press Enter to use what you typed.") } else { None };
+        let retry_input = input.clone();
+        let retry = cx.listener(move |this, _, _, cx| {
+            let text = retry_input.read(cx).text().to_string();
+            let token = channel_search::last_token(&text).1.to_string();
+            this.add_search.query(&token, cx, |this, outcome| this.add_search.finish(outcome));
+            cx.notify();
+        });
         let pick = cx.listener(move |this, i: &usize, window, cx| {
             let Some(login) = this.add_search.login_at(*i) else { return };
             let Some((input, _)) = this.adding.as_ref() else { return };
@@ -796,12 +805,18 @@ impl ChatDock {
                 }))
                 .child(widgets::section_title("New chat tab"))
                 .child(text_field(&input, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
-                .when(searching && results.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(theme::text_dim()).child(if loading {
-                        "Searching Twitch…"
-                    } else {
-                        "No channels found. Press Enter to use what you typed."
-                    }))
+                .when_some(notice, |d, text| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap_2()
+                            .child(div().text_xs().text_color(theme::text_dim()).child(text))
+                            .when(status == SearchStatus::Failed, |d| {
+                                d.child(widgets::button("chat-add-search-retry", "try again", widgets::ButtonStyle::Secondary, retry))
+                            }),
+                    )
                 })
                 .children(channel_search::result_rows(&results, selected, "chat-add-result", pick))
                 .child(

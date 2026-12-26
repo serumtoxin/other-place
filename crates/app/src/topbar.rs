@@ -8,11 +8,12 @@ use gpui::{
 };
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use gpui::{CursorStyle, Decorations, ResizeEdge};
-use twitch::gql::ChannelResult;
+use twitch::helix::ChannelResult;
 
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
+use crate::search::{self, SearchOutcome, SearchStatus};
 use crate::sidebar::ActivePage;
 use crate::state::AppState;
 use crate::theme;
@@ -25,6 +26,8 @@ pub struct TopBar {
     selected: usize,
     open: bool,
     search_open: bool,
+    search_state: SearchStatus,
+    search_query: String,
     search_task: Option<Task<()>>,
     app_state: Entity<AppState>,
     pub can_go_back: bool,
@@ -49,6 +52,8 @@ impl TopBar {
             selected: 0,
             open: false,
             search_open: false,
+            search_state: SearchStatus::Idle,
+            search_query: String::new(),
             search_task: None,
             app_state,
             can_go_back: false,
@@ -64,27 +69,16 @@ impl TopBar {
                 let q = input.read(cx).text().trim().to_string();
                 if q.is_empty() {
                     self.results.clear();
+                    self.selected = 0;
                     self.open = false;
+                    self.search_state = SearchStatus::Idle;
+                    self.search_query.clear();
                     self.search_task = None;
                     cx.notify();
                     return;
                 }
                 self.open = true;
-                self.search_task = Some(cx.spawn(async move |this: WeakEntity<TopBar>, cx: &mut AsyncApp| {
-                    cx.background_executor().timer(Duration::from_millis(250)).await;
-                    let query = q.clone();
-                    let results = runtime::spawn(async move {
-                        twitch::gql::search_channels(&runtime::http(), &query).await
-                    })
-                    .await
-                    .unwrap_or_default();
-                    this.update(cx, |this, cx| {
-                        this.results = results.into_iter().take(8).collect();
-                        this.selected = 0;
-                        cx.notify();
-                    })
-                    .ok();
-                }));
+                self.run_search(q, cx);
             }
             InputEvent::Down if !self.results.is_empty() => {
                 self.selected = (self.selected + 1) % self.results.len();
@@ -119,7 +113,7 @@ impl TopBar {
                 })
                 .detach();
             }
-            InputEvent::Focused if !self.results.is_empty() => {
+            InputEvent::Focused if !self.search_query.is_empty() => {
                 self.open = true;
                 cx.notify();
             }
@@ -127,10 +121,39 @@ impl TopBar {
         }
     }
 
+    fn run_search(&mut self, query: String, cx: &mut Context<Self>) {
+        self.results.clear();
+        self.selected = 0;
+        self.search_query = query.clone();
+        self.search_state = SearchStatus::Loading;
+        let helix = self.app_state.read(cx).helix.clone();
+        self.search_task = Some(cx.spawn(async move |this: WeakEntity<TopBar>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let outcome = runtime::spawn(async move { search::search_channels(helix, query).await }).await;
+            let state = SearchStatus::of(&outcome);
+            let results: Vec<ChannelResult> = match outcome {
+                SearchOutcome::Results(list) => list.into_iter().take(widgets::channel_search::MAX_RESULTS).collect(),
+                SearchOutcome::NeedsSignIn | SearchOutcome::Failed => Vec::new(),
+            };
+            this.update(cx, |this, cx| {
+                this.search_state = state;
+                this.results = results;
+                this.selected = 0;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.search_open = false;
         self.results.clear();
+        self.selected = 0;
+        self.search_state = SearchStatus::Idle;
+        self.search_query.clear();
+        self.search_task = None;
         self.search.update(cx, |i, cx| i.set_text("", cx));
         cx.notify();
     }
@@ -149,55 +172,87 @@ impl TopBar {
         let me = state.me.clone();
         let results_w = 420_f32.min((f32::from(window.viewport_size().width) - 40.).max(240.));
 
-        let results = (self.open && !self.results.is_empty()).then(|| {
-            widgets::popover_surface("search-results")
+        let show_panel = self.open && self.search_state != SearchStatus::Idle && !self.search_query.is_empty();
+        let results = show_panel.then(|| {
+            let mut panel = widgets::popover_surface("search-results")
                 .absolute()
                 .top(px(34.))
                 .right_0()
                 .w(px(results_w))
-                .p(px(theme::spacing::POPOVER_MENU_PAD))
-                .children(self.results.iter().enumerate().map(|(i, r)| {
-                    let login = r.login.clone();
-                    let watch_login = r.login.clone();
-                    let live = r.live_viewers.is_some();
-                    div()
-                        .id(("result", i))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .p_1p5()
-                        .rounded(theme::radius_sm())
-                        .cursor_pointer()
-                        .when(i == self.selected, |d| d.bg(theme::accent_soft()))
-                        .hover(|s| s.bg(theme::hover()))
-                        .child(widgets::live_avatar(r.avatar.clone(), px(32.), live))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(widgets::fit_name("result-name", r.display_name.clone()).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
-                                .child(widgets::fit_text("detail", match r.live_viewers {
-                                    Some(v) => format!("Live · {} · {} viewers", r.game, widgets::format_count(v)),
-                                    None => format!("{} followers", widgets::format_count(r.followers)),
-                                }, 1).text_xs().text_color(theme::text_muted())),
-                        )
-                        .when(live, |d| {
-                            d.child(
-                                widgets::button(("watch-result", i), "Watch", widgets::ButtonStyle::Primary, cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.close(cx);
-                                    nav::navigate(cx, NavRequest::Watch(WatchInfo::live(&watch_login)));
-                                }))
-                                .h(px(24.)),
+                .p(px(theme::spacing::POPOVER_MENU_PAD));
+            let rows: Vec<gpui::AnyElement> = if self.search_state == SearchStatus::Results {
+                self.results
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        let login = r.login.clone();
+                        let watch_login = r.login.clone();
+                        let live = r.live;
+                        let detail = if r.live {
+                            if r.game.is_empty() { "Live".to_string() } else { format!("Live · {}", r.game) }
+                        } else {
+                            format!("@{}", r.login)
+                        };
+                        div()
+                            .id(("result", i))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .p_1p5()
+                            .rounded(theme::radius_sm())
+                            .cursor_pointer()
+                            .when(i == self.selected, |d| d.bg(theme::accent_soft()))
+                            .hover(|s| s.bg(theme::hover()))
+                            .child(widgets::live_avatar(r.avatar.clone(), px(32.), live))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(widgets::fit_name("result-name", r.display_name.clone()).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                                    .child(widgets::fit_text("detail", detail, 1).text_xs().text_color(theme::text_muted())),
                             )
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close(cx);
-                            nav::navigate(cx, NavRequest::Profile(login.clone()));
-                        }))
-                }))
+                            .when(live, |d| {
+                                d.child(
+                                    widgets::button(("watch-result", i), "Watch", widgets::ButtonStyle::Primary, cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close(cx);
+                                        nav::navigate(cx, NavRequest::Watch(WatchInfo::live(&watch_login)));
+                                    }))
+                                    .h(px(24.)),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close(cx);
+                                nav::navigate(cx, NavRequest::Profile(login.clone()));
+                            }))
+                            .into_any_element()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            panel = panel.children(rows);
+            if let Some(text) = search::channel_notice(self.search_state, &self.search_query, "Press Enter to open the channel you typed.") {
+                let mut notice = div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .p_1p5()
+                    .child(div().text_xs().text_color(theme::text_dim()).child(text));
+                if search::can_retry(self.search_state) {
+                    notice = notice.child(widgets::button("search-retry", "try again", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                        let q = this.search.read(cx).text().trim().to_string();
+                        if !q.is_empty() {
+                            this.run_search(q, cx);
+                        }
+                    })));
+                }
+                panel = panel.child(notice);
+            }
+            panel
         });
 
         let chrome = chrome(window);

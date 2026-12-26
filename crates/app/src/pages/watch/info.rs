@@ -8,6 +8,7 @@ use crate::components::{self, ChannelInfo};
 use crate::nav::{self, NavRequest};
 use crate::pages::cards;
 use crate::player_view::WatchInfo;
+use crate::search::SearchStatus;
 use crate::settings::MultistreamLayout;
 use crate::state::AppState;
 use crate::theme;
@@ -29,7 +30,7 @@ impl WatchPage {
         let sub = cx.subscribe_in(&input, window, move |this: &mut WatchPage, input, ev: &InputEvent, window, cx| match ev {
             InputEvent::Changed => {
                 let query = input.read(cx).text().to_string();
-                this.add_search.query(&query, cx, |this, results| this.add_search.set_results(results));
+                this.add_search.query(&query, cx, |this, outcome| this.add_search.finish(outcome));
                 cx.notify();
             }
             InputEvent::Down => {
@@ -281,7 +282,14 @@ impl WatchPage {
         let corner = if below { gpui::Anchor::TopRight } else { gpui::Anchor::BottomRight };
         let results = if searching { self.add_search.results().to_vec() } else { Vec::new() };
         let selected = self.add_search.selected();
-        let loading = self.add_search.loading();
+        let status = self.add_search.status();
+        let notice = if searching { self.add_search.notice("Press Enter to open what you typed.") } else { None };
+        let retry_input = input.clone();
+        let retry = cx.listener(move |this, _, _, cx| {
+            let query = retry_input.read(cx).text().to_string();
+            this.add_search.query(&query, cx, |this, outcome| this.add_search.finish(outcome));
+            cx.notify();
+        });
         let title = match to {
             AddTo::Grid => "Add a stream",
             AddTo::NewTab => "Open in a new tab",
@@ -308,12 +316,18 @@ impl WatchPage {
             .child(widgets::section_title(title))
             .child(text_field(&input, window, cx).h(px(32.)).px_3())
             .child(div().text_xs().text_color(theme::text_dim()).child(hint))
-            .when(searching && results.is_empty(), |d| {
-                d.child(div().text_xs().text_color(theme::text_dim()).child(if loading {
-                    "Searching Twitch…"
-                } else {
-                    "No channels found. Press Enter to use what you typed."
-                }))
+            .when_some(notice, |d, text| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .child(div().text_xs().text_color(theme::text_dim()).child(text))
+                        .when(status == SearchStatus::Failed, |d| {
+                            d.child(widgets::button("watch-add-search-retry", "try again", widgets::ButtonStyle::Secondary, retry))
+                        }),
+                )
             })
             .children(channel_search::result_rows(&results, selected, "add-search-result", pick))
             .children(picks.into_iter().enumerate().map(|(i, (login, name, avatar, viewers))| {
