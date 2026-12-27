@@ -65,7 +65,12 @@ impl TvPage {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover()))
         };
-        let query_empty = self.cat_input.as_ref().is_none_or(|(i, _)| i.read(cx).text().trim().is_empty());
+        let query = self
+            .cat_input
+            .as_ref()
+            .map(|(i, _)| i.read(cx).text().trim().to_lowercase())
+            .unwrap_or_default();
+        let query_empty = query.is_empty();
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             row(("tv-cat-surprise", 0))
@@ -85,7 +90,9 @@ impl TvPage {
                 row(("tv-cat-result", i))
                     .text_color(theme::text())
                     .child(widgets::fit_text("tv-cat-name", name.to_lowercase(), 1).flex_1().min_w_0())
-                    .child(widgets::mono(10.).flex_none().text_color(theme::text_dim()).child(widgets::format_count(*viewers)))
+                    .when_some(*viewers, |d, v| {
+                        d.child(widgets::mono(10.).flex_none().text_color(theme::text_dim()).child(widgets::format_count(v)))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_category_picker(window, cx);
                         this.pick_category(Some(pick.clone()), window, cx);
@@ -93,12 +100,28 @@ impl TvPage {
                     .into_any_element(),
             );
         }
+        if self.cat_search_failed {
+            rows.push(
+                row(("tv-cat-retry", 0))
+                    .text_color(theme::accent_ink())
+                    .child("↻ try again")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let query = this.cat_input.as_ref().map(|(i, _)| i.read(cx).text().to_string()).unwrap_or_default();
+                        this.search_categories(query, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
         let note = if query_empty {
             None
         } else if self.cat_searching && self.cat_results.is_empty() {
-            Some("looking…")
+            Some("looking…".to_string())
+        } else if self.cat_search_failed {
+            crate::search::category_notice(crate::search::SearchStatus::Failed, &query)
+        } else if self.cat_needs_sign_in {
+            crate::search::category_notice(crate::search::SearchStatus::NeedsSignIn, &query)
         } else if self.cat_results.is_empty() {
-            Some("nothing live by that name")
+            crate::search::category_notice(crate::search::SearchStatus::Empty, &query)
         } else {
             None
         };

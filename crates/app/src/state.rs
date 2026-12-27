@@ -46,6 +46,8 @@ pub struct AppState {
     pub live: Vec<Stream>,
     pub popular: Vec<twitch::gql::StreamCard>,
     pub top_games: Vec<twitch::gql::Game>,
+    pub popular_loading: bool,
+    pub popular_error: bool,
     pub follows_loading: bool,
     pub system_appearance: gpui::WindowAppearance,
     follows_retry: u32,
@@ -121,6 +123,8 @@ impl AppState {
                 live: Vec::new(),
                 popular: Vec::new(),
                 top_games: Vec::new(),
+                popular_loading: false,
+                popular_error: false,
                 follows_loading: false,
                 system_appearance: gpui::WindowAppearance::Light,
                 follows_retry: 0,
@@ -659,6 +663,9 @@ impl AppState {
     }
 
     pub fn refresh_popular(&mut self, cx: &mut Context<Self>) {
+        self.popular_loading = true;
+        self.popular_error = false;
+        cx.notify();
         cx.spawn(async move |this: WeakEntity<AppState>, cx: &mut AsyncApp| {
             let (streams, games) = runtime::spawn(async move {
                 let http = runtime::http();
@@ -666,14 +673,20 @@ impl AppState {
             })
             .await;
             this.update(cx, |this, cx| {
+                this.popular_loading = false;
                 match streams {
                     Ok(s) => {
-                        this.popular = s
+                        this.popular = s;
+                        this.popular_error = false;
                     }
-                    Err(e) => log::warn!("top streams: {e:#}"),
+                    Err(e) => {
+                        log::warn!("top streams: {e:#}");
+                        this.popular_error = true;
+                    }
                 }
-                if let Ok(g) = games {
-                    this.top_games = g;
+                match games {
+                    Ok(g) => this.top_games = g,
+                    Err(e) => log::warn!("top games: {e:#}"),
                 }
                 cx.notify();
             })

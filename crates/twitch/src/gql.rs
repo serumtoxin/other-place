@@ -191,54 +191,6 @@ pub async fn tagged_streams(http: &reqwest::Client, game: &str, tag: &str, count
     Ok(edges(&d["game"]["streams"]).filter_map(stream_card).collect())
 }
 
-pub async fn search_categories(http: &reqwest::Client, text: &str) -> Result<Vec<Game>> {
-    let q = r#"query($q: String!) { searchFor(userQuery: $q, platform: "web", options: {targets: [{index: GAME}]}) { games { edges { item { ... on Game { id name boxArtURL(width: 188, height: 250) viewersCount } } } } } }"#;
-    let d = query(http, q, json!({ "q": text })).await?;
-    let mut out: Vec<Game> = d["searchFor"]["games"]["edges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| {
-            let g = &e["item"];
-            let viewers = g["viewersCount"].as_u64().filter(|v| *v > 0)?;
-            Some(Game { id: s(&g["id"]), name: g["name"].as_str()?.to_string(), box_art: s(&g["boxArtURL"]), viewers })
-        })
-        .collect();
-    out.sort_by_key(|g| std::cmp::Reverse(g.viewers));
-    Ok(out)
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChannelResult {
-    pub login: String,
-    pub display_name: String,
-    pub avatar: String,
-    pub followers: u64,
-    pub live_viewers: Option<u64>,
-    pub game: String,
-}
-
-pub async fn search_channels(http: &reqwest::Client, text: &str) -> Result<Vec<ChannelResult>> {
-    let q = r#"query($q: String!) { searchFor(userQuery: $q, platform: "web", options: {targets: [{index: CHANNEL}]}) { channels { edges { item { ... on User { login displayName profileImageURL(width: 70) followers { totalCount } stream { viewersCount game { name } } } } } } } }"#;
-    let d = query(http, q, json!({ "q": text })).await?;
-    Ok(d["searchFor"]["channels"]["edges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| {
-            let u = &e["item"];
-            Some(ChannelResult {
-                login: u["login"].as_str()?.to_string(),
-                display_name: s(&u["displayName"]),
-                avatar: s(&u["profileImageURL"]),
-                followers: u["followers"]["totalCount"].as_u64().unwrap_or(0),
-                live_viewers: u["stream"]["viewersCount"].as_u64(),
-                game: s(&u["stream"]["game"]["name"]),
-            })
-        })
-        .collect())
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub id: String,

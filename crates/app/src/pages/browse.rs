@@ -9,6 +9,7 @@ use super::cards::{self, StreamerMenu, category_card, stream_card};
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
+use crate::search::{self, LoadPhase, SearchOutcome, SearchStatus};
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
@@ -71,9 +72,11 @@ pub struct BrowsePage {
     view: BrowseView,
     games: Vec<Game>,
     games_loading: bool,
+    games_error: bool,
     search: Entity<TextInput>,
     found: Vec<Game>,
-    searching: bool,
+    search_status: SearchStatus,
+    search_query: String,
     search_task: Option<Task<()>>,
     menu: Option<StreamerMenu>,
     _search_sub: Subscription,
@@ -95,9 +98,11 @@ impl BrowsePage {
             view: BrowseView::Live,
             games: Vec::new(),
             games_loading: false,
+            games_error: false,
             search,
             found: Vec::new(),
-            searching: false,
+            search_status: SearchStatus::Idle,
+            search_query: String::new(),
             search_task: None,
             menu: None,
             _search_sub: sub,
@@ -114,13 +119,21 @@ impl BrowsePage {
 
     fn load_games(&mut self, cx: &mut Context<Self>) {
         self.games_loading = true;
+        self.games_error = false;
+        cx.notify();
         cx.spawn(async move |this: WeakEntity<BrowsePage>, cx: &mut AsyncApp| {
             let games = runtime::spawn(async move { twitch::gql::top_games(&runtime::http(), 100).await }).await;
             this.update(cx, |this, cx| {
                 this.games_loading = false;
                 match games {
-                    Ok(g) => this.games = g,
-                    Err(e) => log::warn!("category directory: {e:#}"),
+                    Ok(g) => {
+                        this.games = g;
+                        this.games_error = false;
+                    }
+                    Err(e) => {
+                        log::warn!("category directory: {e:#}");
+                        this.games_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -131,20 +144,34 @@ impl BrowsePage {
 
     fn search_categories(&mut self, q: String, cx: &mut Context<Self>) {
         self.found.clear();
+        let q = q.trim().to_lowercase();
+        self.search_query = q.clone();
         if q.is_empty() {
-            self.searching = false;
+            self.search_status = SearchStatus::Idle;
             self.search_task = None;
             cx.notify();
             return;
         }
-        self.searching = true;
+        let helix = self.app_state.read(cx).helix.clone();
+        if helix.is_none() {
+            self.search_status = SearchStatus::NeedsSignIn;
+            self.search_task = None;
+            cx.notify();
+            return;
+        }
+        self.search_status = SearchStatus::Loading;
         cx.notify();
         self.search_task = Some(cx.spawn(async move |this: WeakEntity<BrowsePage>, cx: &mut AsyncApp| {
             cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
-            let found = runtime::spawn(async move { twitch::gql::search_categories(&runtime::http(), &q).await }).await;
+            let outcome = runtime::spawn(async move { search::search_categories(helix, q).await }).await;
+            let status = SearchStatus::of(&outcome);
+            let found: Vec<Game> = match outcome {
+                SearchOutcome::Results(list) => list,
+                SearchOutcome::NeedsSignIn | SearchOutcome::Failed => Vec::new(),
+            };
             this.update(cx, |this, cx| {
-                this.searching = false;
-                this.found = found.unwrap_or_default();
+                this.search_status = status;
+                this.found = found;
                 cx.notify();
             })
             .ok();
@@ -153,21 +180,22 @@ impl BrowsePage {
 
     fn categories(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let mut list: Vec<Game> = self.games.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)).cloned().collect();
-        for g in &self.found {
-            if !list.iter().any(|x| x.name.eq_ignore_ascii_case(&g.name)) {
-                list.push(g.clone());
-            }
-        }
-        list.sort_by_key(|g| std::cmp::Reverse(g.viewers));
-        let note = if self.games_loading && self.games.is_empty() {
-            Some("checking what's on…")
-        } else if list.is_empty() && self.searching {
-            Some("looking…")
-        } else if list.is_empty() && !q.is_empty() {
-            Some("nothing live by that name right now.")
-        } else {
-            None
+        let list = search::merge_categories(&self.games, &self.found, &q);
+        let phase = search::load_phase(!self.games.is_empty(), self.games_loading, self.games_error);
+        let load_failed = phase == LoadPhase::Failed;
+        let search_failed = !q.is_empty() && self.search_status == SearchStatus::Failed;
+        let note = match phase {
+            LoadPhase::Loading => Some("checking what's on…".to_string()),
+            LoadPhase::Failed => Some("couldn't load categories. check your connection and try again.".to_string()),
+            LoadPhase::Empty => Some("no categories to show right now.".to_string()),
+            LoadPhase::Ready if !q.is_empty() => match self.search_status {
+                SearchStatus::Loading if list.is_empty() => Some("looking…".to_string()),
+                SearchStatus::Failed => search::category_notice(SearchStatus::Failed, &q),
+                SearchStatus::NeedsSignIn => search::category_notice(SearchStatus::NeedsSignIn, &q),
+                SearchStatus::Empty if list.is_empty() => search::category_notice(SearchStatus::Empty, &self.search_query),
+                _ => None,
+            },
+            LoadPhase::Ready => None,
         };
         div()
             .flex()
@@ -187,7 +215,25 @@ impl BrowsePage {
                     .child(widgets::icon("search").size(px(13.)).text_color(theme::text_dim()))
                     .child(text_field(&self.search, window, cx).flex_1().h(px(28.)).font_family(theme::mono_font()).text_size(px(12.5))),
             )
-            .when_some(note, |d, n| d.child(widgets::mono(12.).text_color(theme::text_dim()).child(n)))
+            .when_some(note, |d, n| {
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_h(px(24.))
+                    .child(widgets::mono(12.).text_color(theme::text_dim()).child(n));
+                if load_failed {
+                    row = row.child(widgets::button("categories-load-retry", "try again", ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                        this.load_games(cx);
+                    })));
+                } else if search_failed {
+                    row = row.child(widgets::button("categories-search-retry", "try again", ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                        let q = this.search.read(cx).text().trim().to_string();
+                        this.search_categories(q, cx);
+                    })));
+                }
+                d.child(row)
+            })
             .child(div().id("category-directory").flex().flex_wrap().gap_5().children(
                 list.into_iter().enumerate().map(|(i, g)| category_card(("dir-game", i), g.name, g.box_art, g.viewers)),
             ))
@@ -199,6 +245,8 @@ impl Render for BrowsePage {
         let state = self.app_state.read(cx);
         let streams = state.popular.clone();
         let games = state.top_games.clone();
+        let popular_loading = state.popular_loading;
+        let popular_error = state.popular_error;
         let app_state = self.app_state.clone();
         let this = cx.entity();
         let switch = widgets::tabs(
@@ -209,6 +257,12 @@ impl Render for BrowsePage {
         );
         let body = if self.view == BrowseView::Categories {
             let games_count = self.games.len();
+            let subtitle = match search::load_phase(games_count > 0, self.games_loading, self.games_error) {
+                LoadPhase::Ready => format!("{games_count} top categories"),
+                LoadPhase::Loading => "loading…".to_string(),
+                LoadPhase::Failed => "couldn't load categories".to_string(),
+                LoadPhase::Empty => "no categories yet".to_string(),
+            };
             cards::content()
                 .child(
                     div()
@@ -219,17 +273,14 @@ impl Render for BrowsePage {
                         .border_b(theme::border_px())
                         .border_color(theme::border())
                         .child(widgets::display_text("Categories", cards::heading_size(46.)).text_color(theme::text()))
-                        .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if games_count == 0 {
-                            "loading…".to_string()
-                        } else {
-                            format!("{games_count} top categories")
-                        }))
+                        .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
                         .child(div().flex().pt_2().child(switch)),
                 )
                 .child(self.categories(window, cx))
         } else {
             let page = cx.entity();
-            editorial(&streams, &games, app_state, switch, move |m, cx| {
+            let phase = search::load_phase(!streams.is_empty(), popular_loading, popular_error);
+            editorial(&streams, &games, phase, app_state, switch, move |m, cx| {
                 page.update(cx, |p, cx| {
                     p.menu = Some(m);
                     cx.notify();
@@ -403,12 +454,20 @@ impl Render for CategoryPage {
 fn editorial(
     streams: &[StreamCard],
     games: &[Game],
+    phase: LoadPhase,
     app_state: Entity<AppState>,
     switch: gpui::Stateful<gpui::Div>,
     on_menu: impl Fn(StreamerMenu, &mut gpui::App) + 'static,
 ) -> gpui::Div {
     let on_menu: MenuCallback = std::rc::Rc::new(on_menu);
     let total: u64 = streams.iter().map(|s| s.viewers).sum();
+    let retry_state = app_state.clone();
+    let subtitle = match phase {
+        LoadPhase::Ready => format!("{} live streams · {} viewers", streams.len(), widgets::format_count(total)),
+        LoadPhase::Loading => "loading…".to_string(),
+        LoadPhase::Failed => "couldn't load live streams".to_string(),
+        LoadPhase::Empty => "nothing live right now".to_string(),
+    };
     let mut body = cards::content().child(
         div()
             .flex()
@@ -424,11 +483,7 @@ fn editorial(
                     .min_w_0()
                     .gap_3()
                     .child(widgets::display_text("Browse", cards::heading_size(46.)).text_color(theme::text()))
-                    .child(widgets::mono(12.5).text_color(theme::text_muted()).child(if streams.is_empty() {
-                        "loading…".to_string()
-                    } else {
-                        format!("{} live streams · {} viewers", streams.len(), widgets::format_count(total))
-                    }))
+                    .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
                     .child(div().flex().pt_2().child(switch)),
             )
             .child(div().flex_1())
@@ -446,6 +501,19 @@ fn editorial(
             ),
     );
     if streams.is_empty() {
+        if phase == LoadPhase::Failed {
+            return body.child(
+                widgets::empty_state("Couldn't load live streams. Check your connection and try again.").child(
+                    widgets::button("browse-load-retry", "try again", ButtonStyle::Primary, move |_, _, cx| {
+                        retry_state.update(cx, |s, cx| s.refresh_popular(cx));
+                        crate::images::refresh_live_previews(cx);
+                    }),
+                ),
+            );
+        }
+        if phase == LoadPhase::Empty {
+            return body.child(widgets::empty_state("Nothing live right now. Try refreshing in a moment."));
+        }
         return body;
     }
 

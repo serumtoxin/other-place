@@ -68,6 +68,8 @@ impl TvPage {
         }
         self.cat_results.clear();
         self.cat_searching = false;
+        self.cat_search_failed = false;
+        self.cat_needs_sign_in = false;
         self.cat_open = true;
         cx.notify();
     }
@@ -79,38 +81,57 @@ impl TvPage {
         cx.notify();
     }
 
-    fn search_categories(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(super) fn search_categories(&mut self, text: String, cx: &mut Context<Self>) {
         let q = text.trim().to_lowercase();
         if q.is_empty() {
             self.cat_results.clear();
+            self.cat_searching = false;
+            self.cat_search_failed = false;
+            self.cat_needs_sign_in = false;
+            self.cat_search = None;
+            cx.notify();
+            return;
+        }
+        let state = AppState::global(cx);
+        let helix = state.read(cx).helix.clone();
+        let known: Vec<(String, Option<u64>)> = state
+            .read(cx)
+            .top_games
+            .iter()
+            .filter(|g| g.name.to_lowercase().contains(&q))
+            .map(|g| (g.name.clone(), Some(g.viewers)))
+            .collect();
+        self.cat_results = known.clone();
+        self.cat_search_failed = false;
+        self.cat_needs_sign_in = helix.is_none();
+        if helix.is_none() {
             self.cat_searching = false;
             self.cat_search = None;
             cx.notify();
             return;
         }
-        let known: Vec<(String, u64)> = AppState::global(cx)
-            .read(cx)
-            .top_games
-            .iter()
-            .filter(|g| g.name.to_lowercase().contains(&q))
-            .map(|g| (g.name.clone(), g.viewers))
-            .collect();
-        self.cat_results = known.clone();
         self.cat_searching = true;
         cx.notify();
         self.cat_search = Some(cx.spawn(async move |this: WeakEntity<TvPage>, cx: &mut gpui::AsyncApp| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
-            let found = runtime::spawn(async move { twitch::gql::search_categories(&runtime::http(), &q).await }).await;
+            let outcome = runtime::spawn(async move { crate::search::search_categories(helix, q).await }).await;
+            let status = crate::search::SearchStatus::of(&outcome);
+            let found: Vec<twitch::gql::Game> = match outcome {
+                crate::search::SearchOutcome::Results(list) => list,
+                crate::search::SearchOutcome::NeedsSignIn | crate::search::SearchOutcome::Failed => Vec::new(),
+            };
             this.update(cx, |this, cx| {
                 let mut results = known;
-                for g in found.unwrap_or_default() {
+                for g in found {
                     if !results.iter().any(|(n, _)| n.eq_ignore_ascii_case(&g.name)) {
-                        results.push((g.name, g.viewers));
+                        results.push((g.name, None));
                     }
                 }
                 results.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
                 this.cat_results = results;
                 this.cat_searching = false;
+                this.cat_search_failed = status == crate::search::SearchStatus::Failed;
+                this.cat_needs_sign_in = status == crate::search::SearchStatus::NeedsSignIn;
                 cx.notify();
             })
             .ok();

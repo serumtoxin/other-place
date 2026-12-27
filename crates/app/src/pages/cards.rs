@@ -252,7 +252,11 @@ pub fn category_card(id: impl Into<ElementId>, name: String, box_art: String, vi
         .group("category-card")
         .child(thumb_frame(box_art, w, w * 184. / 138., "category-card"))
         .child(widgets::fit_text("name", name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(12.)).text_color(theme::text()))
-        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(format!("{} watching", widgets::format_count(viewers))))
+        .child(
+            widgets::mono(10.5)
+                .text_color(theme::text_dim())
+                .child(if viewers > 0 { format!("{} watching", widgets::format_count(viewers)) } else { "twitch category".to_string() }),
+        )
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(target.clone())))
 }
 

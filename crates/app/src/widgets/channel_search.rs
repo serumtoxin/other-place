@@ -8,9 +8,10 @@ use gpui::{
     ParentElement, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div, prelude::*,
     px,
 };
-use twitch::gql::ChannelResult;
+use twitch::helix::ChannelResult;
 
 use crate::runtime;
+use crate::search::{self, SearchOutcome, SearchStatus};
 use crate::theme;
 use crate::widgets;
 
@@ -22,7 +23,8 @@ pub struct ChannelSearch {
     results: Vec<ChannelResult>,
     selected: usize,
     moved: bool,
-    loading: bool,
+    status: SearchStatus,
+    query: String,
     task: Option<Task<()>>,
 }
 
@@ -31,12 +33,12 @@ impl ChannelSearch {
         &self.results
     }
 
-    pub fn selected(&self) -> Option<usize> {
-        self.moved.then_some(self.selected)
+    pub fn status(&self) -> SearchStatus {
+        self.status
     }
 
-    pub fn loading(&self) -> bool {
-        self.loading
+    pub fn selected(&self) -> Option<usize> {
+        self.moved.then_some(self.selected)
     }
 
     pub fn login_at(&self, index: usize) -> Option<String> {
@@ -47,22 +49,27 @@ impl ChannelSearch {
         self.results.clear();
         self.selected = 0;
         self.moved = false;
-        self.loading = false;
+        self.status = SearchStatus::Idle;
+        self.query.clear();
         self.task = None;
     }
 
-    pub fn set_results(&mut self, results: Vec<ChannelResult>) {
-        self.results = results;
+    pub fn finish(&mut self, outcome: SearchOutcome<ChannelResult>) {
+        let status = SearchStatus::of(&outcome);
+        self.results = match outcome {
+            SearchOutcome::Results(results) => results.into_iter().take(MAX_RESULTS).collect(),
+            SearchOutcome::NeedsSignIn | SearchOutcome::Failed => Vec::new(),
+        };
         self.selected = 0;
         self.moved = false;
-        self.loading = false;
+        self.status = status;
     }
 
     pub fn query<T: 'static>(
         &mut self,
         text: &str,
         cx: &mut Context<T>,
-        apply: impl Fn(&mut T, Vec<ChannelResult>) + 'static,
+        apply: impl Fn(&mut T, SearchOutcome<ChannelResult>) + 'static,
     ) {
         let query = normalized(text);
         if query.is_empty() {
@@ -72,22 +79,24 @@ impl ChannelSearch {
         self.results.clear();
         self.selected = 0;
         self.moved = false;
-        self.loading = true;
+        self.status = SearchStatus::Loading;
+        self.query = query.clone();
+        let helix = crate::state::AppState::global(cx).read(cx).helix.clone();
         self.task = Some(
             cx.spawn(async move |this: WeakEntity<T>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(DEBOUNCE).await;
-                let results = runtime::spawn(async move {
-                    twitch::gql::search_channels(&runtime::http(), &query).await
-                })
-                .await
-                .unwrap_or_default();
+                let outcome = runtime::spawn(async move { search::search_channels(helix, query).await }).await;
                 this.update(cx, |this, cx| {
-                    apply(this, results.into_iter().take(MAX_RESULTS).collect());
+                    apply(this, outcome);
                     cx.notify();
                 })
                 .ok();
             }),
         );
+    }
+
+    pub fn notice(&self, enter_hint: &str) -> Option<String> {
+        search::channel_notice(self.status, &self.query, enter_hint)
     }
 
     pub fn next(&mut self) -> bool {
@@ -181,7 +190,12 @@ pub fn result_rows(
         .iter()
         .enumerate()
         .map(|(i, result)| {
-            let live = result.live_viewers.is_some();
+            let live = result.live;
+            let detail = if result.live {
+                if result.game.is_empty() { "Live".to_string() } else { format!("Live · {}", result.game) }
+            } else {
+                format!("@{}", result.login)
+            };
             let on_pick = on_pick.clone();
             div()
                 .id((id_prefix, i))
@@ -208,25 +222,9 @@ pub fn result_rows(
                                 .text_color(theme::text()),
                         )
                         .child(
-                            widgets::fit_text(
-                                "search-result-detail",
-                                match result.live_viewers {
-                                    Some(viewers) => {
-                                        format!(
-                                            "Live · {} · {} viewers",
-                                            result.game,
-                                            widgets::format_count(viewers)
-                                        )
-                                    }
-                                    None => format!(
-                                        "{} followers",
-                                        widgets::format_count(result.followers)
-                                    ),
-                                },
-                                1,
-                            )
-                            .text_xs()
-                            .text_color(theme::text_muted()),
+                            widgets::fit_text("search-result-detail", detail, 1)
+                                .text_xs()
+                                .text_color(theme::text_muted()),
                         ),
                 )
                 .on_click(move |_, window, cx| on_pick(&i, window, cx))
@@ -238,6 +236,58 @@ pub fn result_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn result(login: &str) -> ChannelResult {
+        ChannelResult { login: login.into(), display_name: login.into(), avatar: String::new(), live: false, game: String::new() }
+    }
+
+    #[test]
+    fn search_states_distinguish_results_empty_sign_in_and_failure() {
+        let mut search = ChannelSearch::default();
+        assert_eq!(search.status(), SearchStatus::Idle);
+
+        search.finish(SearchOutcome::Results(vec![result("lirik")]));
+        assert_eq!(search.status(), SearchStatus::Results);
+        assert_eq!(search.results().len(), 1);
+        search.next();
+        assert_eq!(search.selected(), Some(0));
+        assert_eq!(search.pick("li"), Some("lirik".to_string()));
+
+        search.finish(SearchOutcome::Results(Vec::new()));
+        assert_eq!(search.status(), SearchStatus::Empty);
+        assert!(search.results().is_empty());
+        assert_eq!(search.pick("lirik"), Some("lirik".to_string()));
+
+        search.finish(SearchOutcome::NeedsSignIn);
+        assert_eq!(search.status(), SearchStatus::NeedsSignIn);
+        assert!(search.results().is_empty());
+        assert_eq!(search.pick("lirik"), Some("lirik".to_string()));
+
+        search.finish(SearchOutcome::Failed);
+        assert_eq!(search.status(), SearchStatus::Failed);
+        assert!(search.results().is_empty());
+        assert_eq!(search.pick("lirik"), Some("lirik".to_string()));
+        assert!(search.notice("Press Enter.").unwrap().contains("Couldn't search channels."));
+
+        search.clear();
+        assert_eq!(search.status(), SearchStatus::Idle);
+        assert!(search.notice("Press Enter.").is_none());
+    }
+
+    #[test]
+    fn results_are_capped_and_selection_resets() {
+        let mut search = ChannelSearch::default();
+        let many: Vec<ChannelResult> = (0..12).map(|i| result(&format!("channel{i}"))).collect();
+        search.finish(SearchOutcome::Results(many));
+        assert_eq!(search.results().len(), MAX_RESULTS);
+        assert_eq!(search.selected(), None);
+        search.next();
+        assert_eq!(search.selected(), Some(0));
+        search.finish(SearchOutcome::Results(vec![result("fresh")]));
+        assert_eq!(search.selected(), None);
+        search.next();
+        assert_eq!(search.pick("f"), Some("fresh".to_string()));
+    }
 
     #[test]
     fn last_token_handles_commas_spaces_and_pluses() {

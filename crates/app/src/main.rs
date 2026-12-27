@@ -19,6 +19,7 @@ mod palette;
 mod player_view;
 mod root;
 mod runtime;
+mod search;
 mod secrets;
 mod settings;
 mod sound;

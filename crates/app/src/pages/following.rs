@@ -392,7 +392,7 @@ impl Render for FollowingPage {
                     .gap_3()
                     .p_6()
                     .child(widgets::display_text(if validating { "Signing in…" } else { "Sign in to see who you follow" }, 13.).text_color(theme::text()))
-                    .child(div().text_sm().text_color(theme::text_muted()).child("Browse and search work without an account, and you can watch any channel and read its chat."))
+                    .child(div().text_sm().text_color(theme::text_muted()).child("Browse works without an account, and you can watch any channel and read its chat. Searching channels and categories needs a Twitch sign-in."))
                     .child(button("to-settings", "Open account settings", ButtonStyle::Primary, |_, _, cx| nav::navigate(cx, NavRequest::Settings))),
             );
         }
