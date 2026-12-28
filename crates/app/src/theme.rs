@@ -287,19 +287,23 @@ pub fn readable_on(fg: Hsla, bg: Hsla, min: f32) -> Hsla {
 }
 
 pub fn link() -> Hsla {
-    readable_on(accent_hover(), surface(), 4.5)
+    readable_on(accent_hover(), bg(), 4.5)
 }
 
 pub fn accent_ink() -> Hsla {
-    readable_on(accent(), surface(), 3.)
+    readable_on(accent(), bg(), 4.5)
 }
 
 pub fn ink(color: Hsla) -> Hsla {
-    readable_on(color, surface(), 4.5)
+    readable_on(color, bg(), 4.5)
 }
 
 pub fn chat_surface() -> Hsla {
-    surface().opacity(CHAT_BACKDROP.with(|c| c.get()))
+    if is_chat_overlay() {
+        surface().opacity(CHAT_BACKDROP.with(|c| c.get()))
+    } else {
+        bg()
+    }
 }
 
 pub fn set_chat_backdrop(opacity: f32) -> bool {
@@ -367,6 +371,17 @@ pub fn popover_shadow() -> Vec<BoxShadow> {
     }]
 }
 
+/// Focus ring for opaque controls: a moss outline drawn as a spread shadow, with no divider line.
+pub fn focus_ring() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: accent().opacity(0.85),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: false,
+    }]
+}
+
 pub fn display_font() -> SharedString {
     style().display_font.into()
 }
@@ -429,7 +444,7 @@ pub fn username_color(color: Option<&str>, fallback_seed: &str) -> Hsla {
             col.l = 0.6;
         }
     }
-    readable_on(col, surface(), 4.5)
+    readable_on(col, bg(), 4.5)
 }
 
 pub fn video_layer(child: impl gpui::IntoElement) -> VideoLayer {

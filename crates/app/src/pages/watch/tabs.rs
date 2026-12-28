@@ -93,11 +93,11 @@ struct DraggedTab {
 impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         widgets::mono(11.)
-            .px_2()
+            .px_2p5()
             .py_1()
+            .rounded_full()
             .bg(theme::surface_2())
-            .border(theme::border_px())
-            .border_color(theme::accent())
+            .shadow(theme::popover_shadow())
             .text_color(theme::text())
             .child(self.label.clone())
     }
@@ -868,10 +868,20 @@ impl WatchPage {
         popover: Option<AnyElement>,
         grid_popover: Option<AnyElement>,
         floating: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = self.tab_count();
         let dragging = cx.has_active_drag();
+        let handles: Vec<gpui::FocusHandle> = (0..count)
+            .map(|pos| {
+                window
+                    .use_keyed_state(("watch-tab-focus", pos), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone()
+                    .tab_stop(true)
+            })
+            .collect();
         let tabs: Vec<AnyElement> = (0..count)
             .map(|pos| {
                 let look = self.tab_look(pos, cx);
@@ -902,26 +912,38 @@ impl WatchPage {
                         })
                         .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| this.drop_tab(d.pos, pos, at, window, cx)))
                 };
+                let handle = handles[pos].clone();
+                let (click_handle, key_handle) = (handle.clone(), handle);
+                let entity = cx.entity();
                 div()
                     .id(("watch-tab", pos))
+                    .track_focus(&handles[pos])
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap_1()
-                    .h(px(26.))
-                    .px_2()
-                    .border_b(px(2.))
-                    .border_color(if shown { theme::accent() } else { gpui::transparent_black() })
+                    .gap_1p5()
+                    .h(px(30.))
+                    .px_2p5()
+                    .rounded_full()
+                    .border(px(2.))
+                    .border_color(gpui::transparent_black())
+                    .bg(if shown { theme::accent_soft() } else { gpui::transparent_black() })
                     .text_color(if shown { theme::text() } else { theme::text_muted() })
                     .cursor_pointer()
-                    .hover(|s| s.text_color(theme::text()))
+                    .when(!shown, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
+                    .focus_visible(|s| s.border_color(theme::accent()))
                     .when_some(look.live, |d, on| {
                         d.child(div().flex_none().size(px(6.)).rounded_full().bg(if on { theme::live() } else { theme::text_dim().opacity(0.5) }))
                     })
-                    .when(main, |d| d.child(widgets::icon("play").size_3()))
-                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3()))
-                    .child(widgets::mono(11.).max_w(px(160.)).child(widgets::fit_quiet(label.clone())))
+                    .when(main, |d| d.child(widgets::icon("play").size_3().text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3().text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .child(
+                        widgets::mono(11.)
+                            .max_w(px(160.))
+                            .when(shown, |d| d.font_weight(gpui::FontWeight::BOLD))
+                            .child(widgets::fit_quiet(label.clone())),
+                    )
                     .child(
                         div()
                             .id(("close-watch-tab", pos))
@@ -929,8 +951,8 @@ impl WatchPage {
                             .items_center()
                             .justify_center()
                             .size(px(16.))
-                            .rounded(theme::radius_sm())
-                            .text_color(theme::text_dim())
+                            .rounded_full()
+                            .text_color(if shown { theme::text_muted() } else { theme::text_dim() })
                             .hover(|s| s.text_color(theme::text()).bg(theme::hover()))
                             .child(widgets::icon("x").size_3())
                             .tooltip(|_, cx| Tooltip::view(format!("Close tab ({}, or middle-click)", keys("⌘W", "Ctrl+W")), cx))
@@ -948,7 +970,17 @@ impl WatchPage {
                     })
                     .when(dragging, |d| d.child(zone(Drop::Before, cx)).child(zone(Drop::Merge, cx)).child(zone(Drop::After, cx)))
                     .on_drag(DraggedTab { pos, label }, |d, _, _, cx| cx.new(|_| d.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| this.switch_tab(pos, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&click_handle, cx);
+                        this.switch_tab(pos, window, cx);
+                    }))
+                    .on_key_down(move |ev, window, cx| {
+                        if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
+                            cx.stop_propagation();
+                            window.focus(&key_handle, cx);
+                            entity.update(cx, |this, cx| this.switch_tab(pos, window, cx));
+                        }
+                    })
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close_tab(pos, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         this.tab_menu = Some((pos, e.position));
@@ -961,13 +993,11 @@ impl WatchPage {
             .id("watch-tab-bar")
             .flex()
             .when(!floating, |d| d.flex_none())
-            .when(floating, |d| d.max_w_full().rounded(theme::radius_sm()).shadow_md())
+            .when(floating, |d| d.max_w_full().rounded_full().bg(theme::surface_2()).shadow(theme::popover_shadow()))
             .items_center()
             .gap_1()
             .p_1()
-            .bg(theme::surface())
-            .when(floating, |d| d.border(theme::border_px()).border_color(theme::border()))
-            .when(!floating, |d| d.border_b(theme::border_px()).border_color(theme::border()))
+            .px_2()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.strip_hovered = *hovered;
                 cx.notify();

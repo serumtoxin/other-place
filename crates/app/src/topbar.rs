@@ -307,8 +307,6 @@ impl TopBar {
             .pl(px(left_pad(chrome)))
             .pr(px(if buttons.is_some() { 0. } else if fit.chat_label { 20. } else { 12. }))
             .bg(theme::bg())
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .map(window_drag_area)
             .child(
                 div()
@@ -335,7 +333,6 @@ impl TopBar {
                         )
                     }),
             )
-            .when(fit.separator && !searching, |d| d.child(div().w(theme::border_px()).h(px(18.)).bg(theme::border())))
             .when(!searching, |d| {
                 d.child(
                     div()
@@ -398,8 +395,6 @@ impl TopBar {
                             .when_some(fit.search, |d, w| d.w(px(w)))
                             .when(searching, |d| d.w_full())
                             .h(px(26.))
-                            .border_b(theme::border_px())
-                            .border_color(if focused { theme::accent() } else { theme::border() })
                             .text_color(theme::text())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(div().text_color(if focused { theme::accent_ink() } else { theme::text_dim() }).child("/"))
@@ -476,7 +471,6 @@ fn mark_height(chrome: Chrome) -> f32 {
 struct Fit {
     gap: f32,
     nav_gap: f32,
-    separator: bool,
     wordmark: bool,
     back_label: bool,
     search: Option<f32>,
@@ -493,7 +487,8 @@ const fn tier(
     account_name: bool,
     chat_label: bool,
 ) -> Fit {
-    Fit { gap, nav_gap, separator: gap > 16., wordmark, back_label, search, account_name, chat_label }
+    let _ = gap;
+    Fit { gap, nav_gap, wordmark, back_label, search, account_name, chat_label }
 }
 
 const FITS: [Fit; 9] = [
@@ -520,7 +515,6 @@ impl Fit {
         let mark_w = if self.chat_label { mark } else { mark.min(28.) };
         let widths = [
             Some(mark_w + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
-            self.separator.then_some(1.),
             Some(nav),
             Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
             Some(self.search.unwrap_or(28.)),

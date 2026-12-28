@@ -159,19 +159,18 @@ impl SettingsPage {
             .gap_2p5()
             .h(px(34.))
             .px_3()
-            .rounded(theme::radius_sm())
+            .rounded_full()
             .cursor_pointer()
-            .border(theme::border_px())
             .map(|d| {
                 if active {
-                    d.bg(theme::surface_2()).border_color(theme::border())
+                    d.bg(theme::accent_soft())
                 } else {
-                    d.border_color(gpui::transparent_black()).hover(|s| s.bg(theme::hover()))
+                    d.hover(|s| s.bg(theme::hover()))
                 }
             })
             .text_color(if active { theme::text() } else { theme::text_muted() })
-            .child(widgets::icon(tab.icon()).size_4())
-            .child(widgets::display_text(tab.label(), 10.))
+            .child(widgets::icon(tab.icon()).size_4().when(active, |d| d.text_color(theme::accent_ink())))
+            .child(widgets::display_text(tab.label(), 10.).when(active, |d| d.font_weight(gpui::FontWeight::BOLD)))
             .when(side, |d| d.w_full())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.tab = tab;
@@ -213,18 +212,12 @@ impl Rows {
 }
 
 fn group(title: &str, rows: Vec<AnyElement>) -> AnyElement {
-    let rule = theme::border().opacity(0.3);
     div()
         .flex()
         .flex_col()
         .gap_2()
         .child(widgets::label_text(title.to_string(), 11.).text_color(theme::text_muted()))
-        .child(
-            widgets::panel()
-                .flex()
-                .flex_col()
-                .children(rows.into_iter().enumerate().map(|(i, r)| div().when(i > 0, |d| d.border_t(theme::border_px()).border_color(rule)).child(r))),
-        )
+        .child(widgets::panel().flex().flex_col().gap_0p5().children(rows))
         .into_any_element()
 }
 
@@ -284,9 +277,6 @@ impl Render for SettingsPage {
                 .gap_1()
                 .p_3()
                 .pt_5()
-                .bg(theme::surface())
-                .border_r(theme::border_px())
-                .border_color(theme::border())
                 .child(div().px_2().pb_3().child(widgets::display_text("Settings", 16.).text_color(theme::text())))
                 .children(nav_items)
                 .into_any_element()
@@ -297,9 +287,6 @@ impl Render for SettingsPage {
                 .flex_none()
                 .gap_2()
                 .pt_4()
-                .bg(theme::surface())
-                .border_b(theme::border_px())
-                .border_color(theme::border())
                 .child(div().px_4().pr_12().child(widgets::display_text("Settings", 16.).text_color(theme::text())))
                 .child(div().id("settings-tabs").flex().gap_1().px_3().pb_2().overflow_x_scroll().children(nav_items))
                 .into_any_element()

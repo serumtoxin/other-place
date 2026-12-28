@@ -563,12 +563,13 @@ impl ChatDock {
                     .items_center()
                     .gap_1()
                     .h(px(26.))
-                    .px_2()
-                    .border_b(px(2.))
-                    .border_color(if active { theme::accent() } else { gpui::transparent_black() })
+                    .px_2p5()
+                    .rounded_full()
+                    .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
                     .text_color(if active { theme::text() } else { theme::text_muted() })
                     .cursor_pointer()
-                    .hover(|s| s.text_color(theme::text()))
+                    .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
+                    .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
                     .when(pinned, |d| {
                         let tip = playing.clone();
                         let name: gpui::SharedString = label.clone().into();
@@ -615,8 +616,6 @@ impl ChatDock {
             .p_1()
             .when(grip > 0., |d| d.pr(px(grip)))
             .bg(theme::chat_surface())
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
             .when(!overlay, |d| {
                 d.child(

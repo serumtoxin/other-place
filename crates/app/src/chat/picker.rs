@@ -280,8 +280,6 @@ impl Render for EmotePicker {
             .p_2()
             .rounded(theme::radius_md())
             .bg(theme::surface_2())
-            .border(theme::border_px())
-            .border_color(theme::border())
             .shadow(theme::popover_shadow())
             .child(
                 div()
@@ -304,6 +302,8 @@ impl Render for EmotePicker {
                         })
                     }
                 },
+                window,
+                cx,
             ))
             .child(if row_count == 0 {
                 div()

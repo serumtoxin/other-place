@@ -24,10 +24,8 @@ pub fn popover_surface(id: impl Into<ElementId>) -> Stateful<Div> {
         .occlude()
         .flex()
         .flex_col()
-        .rounded(theme::radius_sm())
+        .rounded(theme::radius_md())
         .bg(theme::surface_2())
-        .border(theme::border_px())
-        .border_color(theme::border())
         .shadow(theme::popover_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
@@ -175,8 +173,8 @@ pub fn menu_item(
         .text_color(theme::text())
         .cursor_pointer()
         .rounded(theme::radius_sm())
-        .when(hovered, |d| d.bg(theme::accent()).text_color(theme::on_accent()))
-        .child(icon(icon_name).size_3p5().text_color(if hovered { theme::on_accent() } else { theme::text_muted() }))
+        .when(hovered, |d| d.bg(theme::accent_soft()).text_color(theme::text()))
+        .child(icon(icon_name).size_3p5().text_color(if hovered { theme::accent_ink() } else { theme::text_muted() }))
         .child(label.into())
         .on_click(on_click)
 }
