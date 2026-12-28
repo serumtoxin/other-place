@@ -13,7 +13,7 @@ use crate::search::{self, LoadPhase, SearchOutcome, SearchStatus};
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
-use crate::widgets::input::{InputEvent, TextInput, text_field};
+use crate::widgets::input::{InputEvent, TextInput};
 use crate::widgets::{self, ButtonStyle, button};
 
 pub fn watch_info(s: &StreamCard) -> WatchInfo {
@@ -197,6 +197,7 @@ impl BrowsePage {
             },
             LoadPhase::Ready => None,
         };
+        let focused = self.search.read(cx).is_focused(window);
         div()
             .flex()
             .flex_col()
@@ -209,11 +210,19 @@ impl BrowsePage {
                     .w(px(cards::fit_column(360.)))
                     .px_3()
                     .h(px(34.))
-                    .border(theme::border_px())
-                    .border_color(theme::border())
-                    .bg(theme::surface())
+                    .rounded_full()
+                    .bg(theme::well())
+                    .when(focused, |d| d.shadow(theme::focus_ring()))
                     .child(widgets::icon("search").size(px(13.)).text_color(theme::text_dim()))
-                    .child(text_field(&self.search, window, cx).flex_1().h(px(28.)).font_family(theme::mono_font()).text_size(px(12.5))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(theme::mono_font())
+                            .text_size(px(12.5))
+                            .text_color(theme::text())
+                            .child(self.search.clone()),
+                    ),
             )
             .when_some(note, |d, n| {
                 let mut row = div()
@@ -254,6 +263,8 @@ impl Render for BrowsePage {
             vec![(BrowseView::Live, "live now".into()), (BrowseView::Categories, "categories".into())],
             self.view,
             move |v, _, cx| this.update(cx, |p, cx| p.show(v, cx)),
+            window,
+            cx,
         );
         let body = if self.view == BrowseView::Categories {
             let games_count = self.games.len();
@@ -269,9 +280,6 @@ impl Render for BrowsePage {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .pb_8()
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
                         .child(widgets::display_text("Categories", cards::heading_size(46.)).text_color(theme::text()))
                         .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
                         .child(div().flex().pt_2().child(switch)),
@@ -473,9 +481,6 @@ fn editorial(
             .flex()
             .items_end()
             .gap_6()
-            .pb_8()
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .child(
                 div()
                     .flex()
@@ -614,11 +619,10 @@ fn editorial(
                     .items_center()
                     .gap(px(if roomy { 20. } else { 12. }))
                     .py_3()
-                    .border_b(theme::border_px())
-                    .border_color(theme::border())
+                    .rounded(theme::radius_md())
                     .cursor_pointer()
                     .group("next-row")
-                    .hover(|st| st.bg(theme::surface_2()))
+                    .hover(|st| st.bg(theme::hover()))
                     .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 2)))
                     .child(
                         div()
@@ -668,10 +672,9 @@ fn editorial(
                         .items_center()
                         .gap_4()
                         .py_2()
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
+                        .rounded(theme::radius_md())
                         .cursor_pointer()
-                        .hover(|st| st.bg(theme::surface_2()))
+                        .hover(|st| st.bg(theme::hover()))
                         .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 1)))
                         .child(
                             div()

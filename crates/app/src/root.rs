@@ -17,7 +17,7 @@ use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
 
-actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical]);
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical, FocusNextStop, FocusPrevStop]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -32,6 +32,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
         crate::key_binding("secondary-k", TogglePalette, None, cx),
         KeyBinding::new("v", ToggleVertical, Some("Root && !TextInput")),
+        KeyBinding::new("tab", FocusNextStop, Some("Root && !TextInput")),
+        KeyBinding::new("shift-tab", FocusPrevStop, Some("Root && !TextInput")),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -520,8 +522,7 @@ impl Render for Root {
                             .cursor(gpui::CursorStyle::ResizeUpDown)
                             .flex()
                             .items_center()
-                            .child(div().h(theme::border_px()).w_full().bg(theme::border()))
-                            .hover(|s| s.bg(theme::surface_2()))
+                            .hover(|s| s.bg(theme::hover()))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                                 if ev.click_count >= 2 {
                                     this.resizing_chat = false;
@@ -546,8 +547,7 @@ impl Render for Root {
                             .cursor(gpui::CursorStyle::ResizeLeftRight)
                             .flex()
                             .justify_center()
-                            .child(div().w(theme::border_px()).h_full().bg(theme::border()))
-                            .hover(|s| s.bg(theme::surface_2()))
+                            .hover(|s| s.bg(theme::hover()))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 this.resizing_chat = true;
                                 cx.notify();
@@ -601,9 +601,9 @@ impl Render for Root {
                         .w(gpui::relative(if vw < theme::breakpoint::WIDE { 0.94 } else { 0.8 }))
                         .max_w(px(1180.))
                         .h(gpui::relative(0.88))
+                        .rounded(theme::radius_md())
                         .bg(theme::bg())
-                        .border(theme::border_px())
-                        .border_color(theme::border())
+                        .shadow(theme::popover_shadow())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(AnyView::from(self.settings.clone()).cached(StyleRefinement::default().size_full()))
                         .child(
@@ -625,6 +625,8 @@ impl Render for Root {
             .key_context("Root")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(|_, _: &FocusNextStop, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevStop, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.settings_open = true;
                 cx.notify();

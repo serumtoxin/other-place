@@ -24,10 +24,6 @@ pub fn pip_placeholder(
                 .gap_3()
                 .px_6()
                 .py_5()
-                .rounded(theme::radius_md())
-                .bg(theme::surface())
-                .border(theme::border_px())
-                .border_color(theme::border())
                 .child(widgets::icon("pip").size(px(32.)).text_color(theme::text_muted()))
                 .child(widgets::display_text("Playing in picture in picture", 15.).text_color(theme::text()))
                 .child(widgets::button(id, "Bring it back", button_style, on_return)),

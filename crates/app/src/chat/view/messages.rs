@@ -130,6 +130,7 @@ impl ChatView {
     }
 
     pub(super) fn render_message_list(&self, settings: &ChatSettings, at_bottom: bool, cx: &mut Context<Self>) -> AnyElement {
+        let scrolled = self.search.is_none() && self.list.scroll_px_offset_for_scrollbar().y < px(-0.5);
         let messages = match &self.search {
             Some(s) if !s.hits.is_empty() => list(
                 s.list.clone(),
@@ -163,6 +164,21 @@ impl ChatView {
             .line_height(px((settings.font_size * 1.45).round()))
             .when(!settings.font_family.is_empty(), |d| d.font_family(settings.font_family.clone()))
             .child(messages)
+            .when(scrolled, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(18.))
+                        .bg(gpui::linear_gradient(
+                            180.,
+                            gpui::linear_color_stop(theme::chat_surface(), 0.),
+                            gpui::linear_color_stop(theme::chat_surface().opacity(0.), 1.),
+                        )),
+                )
+            })
             .children(self.render_scrollbar(cx))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
                 if this.bar_drag.is_some() {

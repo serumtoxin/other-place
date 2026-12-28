@@ -250,7 +250,7 @@ impl Render for WatchPage {
             || grid_popover.is_some()
             || self.slots.iter().any(|s| s.player.read(cx).controls_shown());
         let (strip_grid_popover, info_grid_popover) = if floating { (grid_popover, None) } else { (None, grid_popover) };
-        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, strip_grid_popover, floating, cx));
+        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, strip_grid_popover, floating, window, cx));
         let (strip_above, strip_over) = if floating { (None, tab_strip) } else { (tab_strip, None) };
         let strip_top = if self.fullscreen { 8. } else { 4. };
         let (room_left, room_right) = if self.fullscreen { (0., 0.) } else { crate::topbar::buttons_room(window) };
