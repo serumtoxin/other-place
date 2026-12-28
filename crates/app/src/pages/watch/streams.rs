@@ -11,8 +11,8 @@ impl WatchPage {
     pub(super) fn sync_players(&mut self, cx: &mut Context<Self>) {
         let single = self.slots.len() == 1;
         self.spotlight &= !single;
-        let console = single && !self.fullscreen;
         let pip = self.pip.as_ref().map(|(_, p)| p.clone());
+        let title_overlay = single && self.fullscreen && pip.is_none();
         let overlay = if self.fullscreen {
             Some(self.overlay_fullscreen)
         } else if self.theater {
@@ -22,10 +22,11 @@ impl WatchPage {
         };
         for (i, slot) in self.slots.iter().enumerate() {
             let in_pip = pip.as_ref() == Some(&slot.player);
-            let theater = self.theater;
+            let started = slot.stream.as_ref().map(|s| s.started_at.clone()).filter(|s| !s.is_empty());
             slot.player.update(cx, |p, cx| {
-                p.console = console && !in_pip;
-                p.set_console_overlay(theater, cx);
+                p.on_video_controls = true;
+                p.title_overlay = title_overlay && !in_pip;
+                p.started_at = started;
                 p.in_pip = in_pip;
                 p.overlay_chat = overlay;
                 p.persist_settings = single || i == 0;
@@ -224,6 +225,11 @@ impl WatchPage {
                         }
                         this.slots[ix].stream = stream.filter(|_| is_live);
                         this.slots[ix].channel = profile;
+                        let started = this.slots[ix].stream.as_ref().map(|s| s.started_at.clone()).filter(|s| !s.is_empty());
+                        this.slots[ix].player.update(cx, |p, cx| {
+                            p.started_at = started;
+                            cx.notify();
+                        });
                         cx.notify();
                     }
                     true

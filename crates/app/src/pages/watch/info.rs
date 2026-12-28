@@ -1,12 +1,11 @@
 use gpui::{
-    AnyElement, AppContext, Context, Focusable, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::*, px,
 };
 
 use super::{AddTo, MAX_STREAMS, WatchPage};
-use crate::components::{self, ChannelInfo};
 use crate::nav::{self, NavRequest};
-use crate::pages::cards;
 use crate::player_view::WatchInfo;
 use crate::search::SearchStatus;
 use crate::settings::MultistreamLayout;
@@ -93,6 +92,7 @@ impl WatchPage {
         }
         let can_add = self.slots.len() < MAX_STREAMS;
         let multi = self.slots.len() > 1;
+        let very_narrow = !crate::pages::cards::page_at_least(360.);
         let avatar = active.channel.as_ref().map(|u| u.avatar.clone()).unwrap_or_default();
         let followers = active.channel.as_ref().map(|u| u.followers);
         let partner = active.channel.as_ref().is_some_and(|u| u.partner);
@@ -109,17 +109,20 @@ impl WatchPage {
         let is_live = info.kind == HistoryKind::Stream;
         let game = stream.as_ref().map(|s| s.game.clone()).unwrap_or_else(|| info.game.clone());
         let tags = stream.as_ref().map(|s| s.tags.clone()).unwrap_or_default();
-        let about_open = self.about_open;
+        let viewers = stream.as_ref().map(|s| s.viewers);
         let kind_label = match info.kind {
             HistoryKind::Stream => None,
             HistoryKind::Vod => Some("Past broadcast"),
             HistoryKind::Clip => Some("Clip"),
         };
-        let mut before_bell = vec![
+        let quiet = quiet_ink();
+
+        let mut actions: Vec<AnyElement> = Vec::new();
+        actions.push(
             div()
                 .relative()
                 .child(
-                    widgets::icon_button("add-stream", "grid", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::Grid, window, cx)))
+                    bar_icon_button("add-stream", "grid", false, cx.listener(|this, _, window, cx| this.toggle_add(AddTo::Grid, window, cx)))
                         .when(!can_add, |b| b.opacity(0.4))
                         .tooltip(move |_, cx| {
                             Tooltip::view(if can_add { "Add another stream to this tab" } else { "Up to 6 streams per tab" }, cx)
@@ -127,25 +130,24 @@ impl WatchPage {
                 )
                 .children(info_grid_popover)
                 .into_any_element(),
-        ];
+        );
         if multi {
-            // The icon previews the layout the click switches to.
             let (icon_name, tip) = match self.split.flipped() {
                 MultistreamLayout::Stacked => ("rows", "Stack the streams: one above the other"),
                 MultistreamLayout::SideBySide => ("columns", "Put the streams side by side"),
             };
             if !self.spotlight {
-                before_bell.push(
-                    widgets::icon_button("split-tiles", icon_name, cx.listener(|this, _, _, cx| this.toggle_split(cx)))
+                actions.push(
+                    bar_icon_button("split-tiles", icon_name, false, cx.listener(|this, _, _, cx| this.toggle_split(cx)))
                         .tooltip(move |_, cx| Tooltip::view(tip, cx))
                         .into_any_element(),
                 );
             }
-            before_bell.push(
-                widgets::icon_button_tinted(
+            actions.push(
+                bar_icon_button(
                     "combine-chats",
                     "message",
-                    if combined { theme::accent_ink() } else { theme::text() },
+                    combined,
                     cx.listener(|this, _, _, cx| this.toggle_combined_chat(cx)),
                 )
                 .tooltip(move |_, cx| {
@@ -161,60 +163,181 @@ impl WatchPage {
                 .into_any_element(),
             );
         }
-        let after_bell = vec![
-            widgets::button(
-                "about-toggle",
-                "About",
-                if about_open { widgets::ButtonStyle::Primary } else { widgets::ButtonStyle::Secondary },
-                cx.listener(|this, _, _, cx| {
-                    this.about_open = !this.about_open;
-                    cx.notify();
-                }),
-            )
+        let vertical_tip = vertical;
+        actions.push(
+            bar_icon_button("toggle-vertical", "layout-bottom", vertical, |_, _, cx| nav::navigate(cx, NavRequest::ToggleVertical))
+                .tooltip(move |_, cx| {
+                    Tooltip::view(
+                        if vertical_tip {
+                            "Side-by-side layout: put chat beside the video (V)"
+                        } else {
+                            "Vertical layout: put chat below the video (V)"
+                        },
+                        cx,
+                    )
+                })
+                .into_any_element(),
+        );
+        let bell_login = login.to_lowercase();
+        let bell_on = AppState::global(cx).read(cx).settings.notifications.channels.get(&bell_login).is_some_and(|c| c.live || c.game_changes);
+        let bell_name = info.channel_name.clone();
+        let bell_tip = if bell_on { "Notifications on (click to change)" } else { "Get notified when they go live" };
+        actions.push(
+            bar_icon_button("watch-bell", "bell", bell_on, move |e: &gpui::ClickEvent, _, cx| {
+                let pos = e.position();
+                let (login, name) = (bell_login.clone(), bell_name.clone());
+                crate::notify::Notifier::global(cx).update(cx, |n, cx| n.open_popover(&login, &name, pos, cx));
+            })
+            .tooltip(move |_, cx| Tooltip::view(bell_tip, cx))
             .into_any_element(),
-            widgets::icon_button_tinted(
-                "toggle-vertical",
-                "layout-bottom",
-                if vertical { theme::accent_ink() } else { theme::text() },
-                |_, _, cx| nav::navigate(cx, NavRequest::ToggleVertical),
+        );
+        let about_open = self.about_open;
+        actions.push(
+            bar_icon_button("about-toggle", "info", about_open, cx.listener(|this, _, _, cx| {
+                this.about_open = !this.about_open;
+                cx.notify();
+            }))
+            .tooltip(move |_, cx| Tooltip::view(if about_open { "Hide about" } else { "About this channel" }, cx))
+            .into_any_element(),
+        );
+
+        let profile_login = login.clone();
+        let name = div()
+            .id("watch-name")
+            .min_w(px(0.))
+            .cursor_pointer()
+            .child(
+                widgets::display_name(&info.channel_name, if very_narrow { 13. } else { 14. })
+                    .line_height(px(if very_narrow { 20. } else { 21. }))
+                    .text_color(theme::text()),
             )
-            .tooltip(move |_, cx| {
-                Tooltip::view(
-                    if vertical {
-                        "Side-by-side layout: put chat beside the video (V)"
-                    } else {
-                        "Vertical layout: put chat below the video (V)"
-                    },
-                    cx,
+            .hover(|s| s.opacity(0.8))
+            .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(profile_login.clone())));
+        let mut name_group = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_w(px(0.))
+            .gap_x_2()
+            .when(very_narrow, |d| d.gap_x_1p5())
+            .gap_y_0p5()
+            .child(name)
+            .when(partner, |d| {
+                d.child(
+                    widgets::verified(if very_narrow { 12. } else { 14. })
+                        .id("watch-partner")
+                        .tooltip(|_, cx| Tooltip::view("Twitch partner", cx)),
                 )
             })
-            .into_any_element(),
-        ];
+            .when(following, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .text_color(theme::readable_on(theme::accent(), theme::surface(), 4.5))
+                        .child(widgets::icon("heart-filled").size(px(11.)))
+                        .child(widgets::mono(10.5).child("following")),
+                )
+            });
+        if let Some(k) = kind_label {
+            name_group = name_group.child(widgets::mono(10.5).flex_none().text_color(quiet).child(k.to_lowercase()));
+        }
+        let head = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_x_2()
+            .gap_y_1()
+            .min_w_0()
+            .child(name_group)
+            .when_some(stats_line(viewers, followers, quiet, very_narrow), |d, s| d.child(s));
+
+        let has_meta = !game.is_empty() || !tags.is_empty();
+        let mut meta = div().flex().items_center().flex_wrap().gap_x_3().gap_y_1().min_w_0().line_height(px(15.));
+        if !game.is_empty() {
+            let target = game.clone();
+            meta = meta.child(
+                div()
+                    .id("watch-game")
+                    .min_w(px(0.))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.8))
+                    .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(target.clone())))
+                    .child(
+                        widgets::fit_text("watch-game", game.clone(), 1)
+                            .min_w(px(0.))
+                            .font_family(theme::mono_font())
+                            .text_size(px(11.5))
+                            .text_color(theme::link()),
+                    ),
+            );
+        }
+        for tag in &tags {
+            meta = meta.child(
+                widgets::fit_text("watch-tag", tag.to_lowercase(), 1)
+                    .min_w(px(0.))
+                    .font_family(theme::mono_font())
+                    .text_size(px(11.5))
+                    .text_color(quiet),
+            );
+        }
+
+        let title = info.title.clone();
+        let main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .when(very_narrow, |d| d.min_w(px(0.)).overflow_hidden())
+            .when(!very_narrow, |d| d.min_w(px(240.)))
+            .gap_0p5()
+            .child(head)
+            .when(!title.is_empty(), |d| {
+                d.child(widgets::fit_text("title", title, 2).text_sm().line_height(px(17.)).text_color(theme::text()))
+            })
+            .when(has_meta, |d| d.child(meta));
+
+        let avatar_login = login.clone();
+        let avatar_el = div()
+            .id("watch-avatar")
+            .flex_none()
+            .cursor_pointer()
+            .child(widgets::live_avatar(avatar, px(if very_narrow { 32. } else if vertical { 40. } else { 52. }), is_live && stream.is_some()))
+            .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(avatar_login.clone())));
+
+        if very_narrow {
+            return Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .bg(theme::surface())
+                    .child(div().flex().items_start().gap_2().min_w_0().child(avatar_el).child(main))
+                    .child(div().flex().flex_wrap().items_center().gap_1().children(actions))
+                    .into_any_element(),
+            );
+        }
         Some(
-            components::channel_info_bar(
-                Some(ChannelInfo {
-                    id_prefix: "watch",
-                    login,
-                    display_name: info.channel_name,
-                    avatar,
-                    avatar_size: px(if vertical { 40. } else { 52. }),
-                    is_live: is_live && stream.is_some(),
-                    partner,
-                    following,
-                    kind_label,
-                    title: info.title,
-                    game,
-                    tags,
-                    viewers: stream.as_ref().map(|s| s.viewers),
-                    started_at: stream.as_ref().map(|s| s.started_at.clone()),
-                    followers,
-                    compact: vertical,
-                }),
-                before_bell,
-                after_bell,
-                cx,
-            )
-            .into_any_element(),
+            div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap_x_3()
+                .gap_y_2()
+                .px_4()
+                .when(vertical, |d| d.py_2())
+                .when(!vertical, |d| d.py_2p5())
+                .bg(theme::surface())
+                .child(avatar_el)
+                .child(main)
+                .child(div().flex().flex_wrap().items_center().gap_1().children(actions))
+                .into_any_element(),
         )
     }
 
@@ -228,23 +351,46 @@ impl WatchPage {
             Some(c) if c.description.trim().is_empty() => "No bio.".to_string(),
             Some(c) => c.description.trim().to_string(),
         };
+        let quiet = quiet_ink();
         Some(
             div()
                 .id("watch-about")
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_2()
                 .px_4()
-                .py_3()
+                .pb_4()
+                .pt_1()
                 .flex_none()
                 .max_h(px(240.))
                 .overflow_y_scroll()
                 .bg(theme::surface())
-                .border_t(theme::border_px())
-                .border_color(theme::border())
-                .child(widgets::section_title("About"))
+                .child(widgets::mono(10.5).text_color(quiet).child("ABOUT"))
                 .child(div().max_w(px(760.)).text_sm().text_color(theme::text()).child(bio))
-                .when(!active.links.is_empty(), |d| d.child(cards::social_links("watch-link", &active.links)))
+                .when(!active.links.is_empty(), |d| {
+                    d.child(
+                        div().flex().flex_wrap().gap_x_5().gap_y_2().children(active.links.iter().enumerate().map(|(i, l)| {
+                            let url = l.url.clone();
+                            let id: ElementId = ("watch-link", i).into();
+                            let hovered = crate::hover::is(&id);
+                            crate::hover::track(div().id(id), ("watch-link", i).into())
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .child(widgets::icon("external").size(px(12.)).text_color(if hovered { theme::link() } else { quiet }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(widgets::mono(11.5).text_color(if hovered { theme::link() } else { theme::text() }).child(l.title.clone()))
+                                        .child(widgets::mono(10.).text_color(quiet).child(short_url(&l.url))),
+                                )
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                                .into_any_element()
+                        })),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -378,4 +524,85 @@ fn add_key(to: AddTo) -> &'static str {
         AddTo::Grid => "watch-add",
         AddTo::NewTab => "watch-new-tab",
     }
+}
+
+fn quiet_ink() -> gpui::Hsla {
+    theme::readable_on(theme::text_muted(), theme::surface(), 4.5)
+}
+
+fn stats_line(viewers: Option<u64>, followers: Option<u64>, quiet: gpui::Hsla, stacked: bool) -> Option<Div> {
+    if viewers.is_none() && followers.is_none() {
+        return None;
+    }
+    let stat = |count: u64, label: &'static str, dot: bool| {
+        let mut group = div().flex().items_center().flex_wrap().gap_x_1().min_w(px(0.)).line_height(px(15.));
+        if dot {
+            group = group.child(div().flex_none().size(px(6.)).rounded_full().bg(theme::live()));
+        }
+        group
+            .child(widgets::mono(11.5).text_color(quiet).child(widgets::format_count(count)))
+            .child(widgets::mono(11.5).text_color(quiet).child(label))
+    };
+    if stacked {
+        let mut col = div().flex().flex_col().gap_0p5().min_w(px(0.));
+        if let Some(v) = viewers {
+            col = col.child(stat(v, "watching", true));
+        }
+        if let Some(f) = followers {
+            col = col.child(stat(f, "followers", false));
+        }
+        return Some(col);
+    }
+    let mut row = div().flex().min_w(px(0.)).items_center().flex_wrap().gap_x_1p5().gap_y_0p5().line_height(px(15.));
+    if let Some(v) = viewers {
+        row = row.child(stat(v, "watching", true));
+    }
+    if let Some(f) = followers {
+        if viewers.is_some() {
+            row = row.child(div().flex_none().text_color(quiet).child("·"));
+        }
+        row = row.child(stat(f, "followers", false));
+    }
+    Some(row)
+}
+
+fn bar_icon_button(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    on: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let hovered = crate::hover::is(&id);
+    let resting = if on { theme::accent_ink() } else { quiet_ink() };
+    let tint = if hovered {
+        if on { theme::accent_ink() } else { theme::text() }
+    } else {
+        resting
+    };
+    let bg = if on {
+        theme::accent().opacity(if hovered { 0.26 } else { 0.18 })
+    } else if hovered {
+        theme::hover()
+    } else {
+        gpui::transparent_black()
+    };
+    crate::hover::track(div().id(id.clone()), id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(theme::spacing::CONTROL_H))
+        .rounded(theme::radius_sm())
+        .bg(bg)
+        .cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(on_click)
+        .child(widgets::icon(icon_name).size(px(18.)).text_color(tint))
+}
+
+fn short_url(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.trim_end_matches('/').to_string()
 }

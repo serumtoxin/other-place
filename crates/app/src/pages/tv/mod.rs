@@ -98,7 +98,6 @@ impl TvPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let player = cx.new(|cx| {
             let mut p = PlayerView::new(cx);
-            p.console = false;
             p.compact = true;
             p
         });
