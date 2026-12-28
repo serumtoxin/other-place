@@ -17,7 +17,7 @@ use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
 
-actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical]);
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical, FocusNext, FocusPrev]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -32,6 +32,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
         crate::key_binding("secondary-k", TogglePalette, None, cx),
         KeyBinding::new("v", ToggleVertical, Some("Root && !TextInput")),
+        KeyBinding::new("tab", FocusNext, Some("Root && !TextInput")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("Root && !TextInput")),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -625,6 +627,14 @@ impl Render for Root {
             .key_context("Root")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                window.focus_next(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
+                window.focus_prev(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.settings_open = true;
                 cx.notify();
