@@ -1,5 +1,5 @@
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
+    Context, Div, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
@@ -116,6 +116,8 @@ impl Sidebar {
                 cx,
             )
         });
+        let quiet = theme::readable_on(theme::text_muted(), theme::bg(), 5.0);
+        let count_label = widgets::mono(10.5).text_color(quiet).child(format!("{count:02}"));
         div()
             .id("sidebar")
             .relative()
@@ -123,22 +125,22 @@ impl Sidebar {
             .flex_col()
             .size_full()
             .bg(theme::bg())
-            .border_r(theme::border_px())
-            .border_color(theme::border())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .h(px(44.))
-                    .px_3()
-                    .border_b(theme::border_px())
-                    .border_color(theme::border())
+                    .px(px(12.))
                     .when(collapsed, |d| d.justify_center().px_0())
                     .when(!collapsed, |d| {
-                        d.child(widgets::mono(10.5).text_color(theme::text_dim()).child(title.to_uppercase()))
-                            .child(div().flex_1())
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(widgets::display_text(title, 14.).text_color(theme::text())),
+                        )
                     })
-                    .child(widgets::mono(10.5).text_color(theme::text_muted()).child(format!("{count:02}"))),
+                    .child(count_label),
             )
             .child(
                 div()
@@ -170,15 +172,12 @@ impl Sidebar {
                             .id(("live", i))
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_2()
-                            .border_b(theme::border_px())
-                            .border_color(theme::border().opacity(0.6))
                             .cursor_pointer()
-                            .hover(|st| st.bg(theme::surface_2()))
-                            .when(collapsed, |d| d.justify_center().px_0())
-                            .child(widgets::avatar(r.avatar, px(24.)))
+                            .flex_none()
+                            .hover(|st| st.bg(theme::hover()))
+                            .when(collapsed, |d| d.justify_center().size(px(40.)).mx(px(4.)).rounded_full())
+                            .when(!collapsed, |d| d.h(px(52.)).mx(px(6.)).px(px(6.)).gap(px(10.)).rounded(px(6.)))
+                            .child(sidebar_avatar(r.avatar, px(30.)))
                             .when(!collapsed, |d| {
                                 d.child(
                                     div()
@@ -186,10 +185,39 @@ impl Sidebar {
                                         .flex_col()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(widgets::mono(12.5).text_color(theme::text()).child(widgets::fit_name_quiet(r.name.to_lowercase())))
-                                        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(widgets::fit_quiet(r.game.to_lowercase()))),
+                                        .justify_center()
+                                        .gap(px(1.))
+                                        .child(
+                                            widgets::fit_name_quiet(r.name.to_lowercase())
+                                                .min_w_0()
+                                                .font_family(theme::display_font())
+                                                .font_weight(theme::display_weight())
+                                                .text_size(px(15.5))
+                                                .line_height(px(19.))
+                                                .text_color(theme::text()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(
+                                                    widgets::mono(10.5)
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .line_height(px(13.))
+                                                        .text_color(quiet)
+                                                        .child(widgets::fit_quiet(r.game.to_lowercase())),
+                                                )
+                                                .child(
+                                                    widgets::mono(10.5)
+                                                        .flex_none()
+                                                        .line_height(px(13.))
+                                                        .text_color(quiet)
+                                                        .child(widgets::format_count(r.viewers)),
+                                                ),
+                                        ),
                                 )
-                                .child(widgets::mono(10.5).text_color(theme::text_muted()).child(widgets::format_count(r.viewers)))
                             })
                             .tooltip(move |_, cx| Tooltip::with_subtitle(tip_title.clone(), tip_body.clone(), cx))
                             .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -209,16 +237,14 @@ impl Sidebar {
             )
             .when(!self.squeezed, |d| {
                 d.child(
-                    widgets::mono(11.)
+                    widgets::mono(10.5)
                         .id("collapse")
                         .flex()
                         .items_center()
                         .h(px(34.))
-                        .px_3()
-                        .border_t(theme::border_px())
-                        .border_color(theme::border())
+                        .px(px(12.))
                         .cursor_pointer()
-                        .text_color(theme::text_dim())
+                        .text_color(quiet)
                         .hover(|s| s.text_color(theme::text()))
                         .when(collapsed, |d| d.justify_center().px_0())
                         .child(if collapsed { "→" } else { "← fold" })
@@ -236,6 +262,19 @@ impl Sidebar {
             .children(menu)
             .into_any_element()
     }
+}
+
+fn sidebar_avatar(url: impl Into<SharedString>, size: Pixels) -> Div {
+    let url: SharedString = url.into();
+    div()
+        .size(size)
+        .flex_none()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(theme::well())
+        .when(!url.is_empty(), |d| {
+            d.child(crate::images::img(url).size_full().rounded_full().object_fit(gpui::ObjectFit::Cover))
+        })
 }
 
 pub fn width(collapsed: bool) -> f32 {
