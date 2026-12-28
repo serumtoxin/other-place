@@ -36,25 +36,25 @@ impl HistoryPage {
 }
 
 impl Render for HistoryPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = match self.tab {
             Tab::Watched(k) => k,
-            Tab::Snippets => return self.render_snippets(self.tab_bar(cx), cx).into_any_element(),
-            Tab::Bookmarks => return self.render_bookmarks(self.tab_bar(cx), cx).into_any_element(),
+            Tab::Snippets => return self.render_snippets(self.tab_bar(window, cx), cx).into_any_element(),
+            Tab::Bookmarks => return self.render_bookmarks(self.tab_bar(window, cx), cx).into_any_element(),
         };
         self.sync_list(tab, cx);
         let menu = self.render_menu(cx);
         div()
             .relative()
             .size_full()
-            .child(list(self.list.clone(), cx.processor(|this, ix, _window, cx| this.render_item(ix, cx))).size_full())
+            .child(list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_item(ix, window, cx))).size_full())
             .children(menu)
             .into_any_element()
     }
 }
 
 impl HistoryPage {
-    fn tab_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn tab_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let state = self.app_state.read(cx);
         let snippet_count = state.history.snippets.len();
         let bookmark_count = state.history.vod_bookmarks.len();
@@ -72,6 +72,8 @@ impl HistoryPage {
                 p.tab = t;
                 cx.notify();
             }),
+            window,
+            cx,
         )
     }
 
@@ -88,7 +90,7 @@ impl HistoryPage {
         self.rows = rows;
     }
 
-    fn render_item(&mut self, ix: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let column = |el: gpui::AnyElement| div().w_full().flex().justify_center().child(div().w_full().max_w(px(1160.)).px(px(super::cards::side_pad())).child(el));
         let Tab::Watched(tab) = self.tab else { return gpui::Empty.into_any_element() };
         if ix == 0 {
@@ -108,7 +110,7 @@ impl HistoryPage {
                     .pb_6()
                     .child(header)
                     .child(receipt)
-                    .child(div().flex().child(self.tab_bar(cx)))
+                    .child(div().flex().child(self.tab_bar(window, cx)))
                     .when(empty, |d| d.child(widgets::empty_state(format!("No {} watched yet.", tab.label().to_lowercase()))))
                     .into_any_element(),
             )
@@ -120,7 +122,6 @@ impl HistoryPage {
         let row = self.render_row(i, e, cx);
         column(
             div()
-                .when(i == 0, |d| d.border_t(theme::border_px()).border_color(theme::border()))
                 .when(last, |d| d.pb_16())
                 .child(row)
                 .into_any_element(),
@@ -165,10 +166,9 @@ impl HistoryPage {
                 .items_center()
                 .gap_4()
                 .py_3()
+                .rounded(theme::radius_md())
                 .cursor_pointer()
-                .border_b(theme::border_px())
-                .border_color(theme::border())
-                .hover(|s| s.bg(theme::surface_2()))
+                .hover(|s| s.bg(theme::hover()))
                 .when(roomy, |d| {
                     d.child(
                         widgets::mono(11.)
@@ -409,8 +409,9 @@ impl HistoryPage {
                         .items_center()
                         .gap_4()
                         .p_2()
+                        .rounded(theme::radius_md())
                         .cursor_pointer()
-                        .hover(|s| s.border_color(theme::accent()))
+                        .hover(|s| s.bg(theme::hover()))
                         .child(
                             div()
                                 .relative()
@@ -440,9 +441,7 @@ impl HistoryPage {
                                             .px_2()
                                             .py_1()
                                             .rounded(theme::radius_sm())
-                                            .bg(theme::surface_2())
-                                            .border_l(px(3.))
-                                            .border_color(theme::marker())
+                                            .bg(theme::hover())
                                             .text_sm()
                                             .text_color(theme::text())
                                             .child(b.note.clone()),
@@ -491,7 +490,8 @@ impl HistoryPage {
                         .flex()
                         .items_start()
                         .gap_3()
-                        .p_3()
+                        .px_1()
+                        .py_2()
                         .child(
                             div()
                                 .flex()
@@ -572,19 +572,15 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
                     .child(widgets::fit_quiet(value)),
             )
     };
-    let sep = || div().w(theme::border_px()).h(px(24.)).flex_none().bg(theme::border());
     div()
         .w_full()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x_5()
+        .gap_x_6()
         .gap_y_2()
-        .px_4()
-        .py_2p5()
-        .bg(theme::surface_2())
-        .border(theme::border_px())
-        .border_color(theme::border())
+        .px_2()
+        .py_2()
         .child(
             div()
                 .flex()
@@ -594,12 +590,10 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
                 .child(widgets::mono(9.5).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
                 .child(widgets::mono(11.).text_color(theme::text_muted()).child(format!("NO. {:04}", entries.len()))),
         )
-        .child(sep())
         .child(cell("visits", week.len().to_string(), theme::accent_ink(), None))
         .child(cell("live", count(HistoryKind::Stream).to_string(), theme::text(), None))
         .child(cell("vods", count(HistoryKind::Vod).to_string(), theme::text(), None))
         .child(cell("clips", count(HistoryKind::Clip).to_string(), theme::text(), None))
-        .child(sep())
         .child(cell("usual", usual, theme::text(), Some(150.)))
         .child(cell("mostly", mostly, theme::text(), Some(170.)))
         .child(cell("last", last, theme::text(), Some(150.)))

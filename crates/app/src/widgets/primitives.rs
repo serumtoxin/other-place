@@ -51,12 +51,7 @@ pub fn label_text(text: impl Into<SharedString>, size: f32) -> Div {
 }
 
 pub fn panel() -> Div {
-    div()
-        .relative()
-        .rounded(theme::radius_md())
-        .bg(theme::surface())
-        .border(theme::border_px())
-        .border_color(theme::border())
+    div().relative()
 }
 
 pub fn lcd(text: impl Into<SharedString>) -> Div {
@@ -86,12 +81,11 @@ pub fn chip(text: impl Into<SharedString>) -> Div {
     mono(11.)
         .flex()
         .items_center()
-        .px_1p5()
+        .px_2()
         .h(px(20.))
         .text_color(theme::text_muted())
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(theme::border())
+        .bg(theme::hover())
+        .rounded_full()
         .child(SharedString::from(text.to_lowercase()))
 }
 
@@ -133,22 +127,18 @@ pub fn avatar(url: impl Into<SharedString>, size: Pixels) -> Div {
         .size(size)
         .flex_none()
         .rounded_full()
-        .border(theme::border_px())
-        .border_color(theme::border())
         .child(avatar_inner(url.into(), size))
 }
 
 pub fn portrait(url: impl Into<SharedString>, size: Pixels, live: bool) -> Div {
-    let ring = if live { theme::live() } else { theme::border() };
     div()
         .relative()
         .size(size)
         .flex_none()
         .rounded_full()
-        .border(theme::border_px())
-        .border_color(ring)
+        .when(live, |d| d.border(px(2.)).border_color(theme::live()))
         .bg(theme::bg())
-        .p(px(5.))
+        .p(px(if live { 5. } else { 0. }))
         .child(avatar_inner(url.into(), size))
         .when(live, |d| {
             d.child(
@@ -158,6 +148,7 @@ pub fn portrait(url: impl Into<SharedString>, size: Pixels, live: bool) -> Div {
                         .items_center()
                         .h(px(16.))
                         .px(px(6.))
+                        .rounded_full()
                         .bg(theme::live())
                         .text_color(theme::on_media())
                         .child("live"),
@@ -175,7 +166,7 @@ pub fn live_avatar(url: impl Into<SharedString>, size: Pixels, live: bool) -> Di
         .size(size)
         .flex_none()
         .rounded_full()
-        .border(px(theme::border_w() + 0.5))
+        .border(px(2.))
         .border_color(theme::live())
         .p(px(1.))
         .child(avatar_inner(url, size))
@@ -186,9 +177,7 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_3()
-        .child(mono(11.).flex_none().text_color(theme::text_muted()).child(SharedString::from(text.to_uppercase())))
-        .child(div().flex_1().h(theme::border_px()).bg(theme::border()))
+        .child(mono(11.).flex_none().font_weight(FontWeight::BOLD).text_color(theme::text_muted()).child(SharedString::from(text.to_uppercase())))
 }
 
 pub fn page_title(text: impl Into<SharedString>) -> Div {
@@ -220,21 +209,20 @@ pub fn empty_state_with(art: impl IntoElement, text: impl Into<SharedString>) ->
         })
 }
 
-/// Unified 16px bordered monospace badge/pill primitive with contrast-safe tinting
+/// Unified monospace badge/pill primitive with contrast-safe tinting
 /// and an optional leading indicator (dot or icon).
 pub fn badge(lead: Option<AnyElement>, text: impl Into<SharedString>, color: impl Into<Hsla>) -> Div {
     let color: Hsla = color.into();
-    let tint = if color.s < 0.15 { theme::text_muted() } else { theme::readable_on(color, theme::bg(), 4.5) };
+    let tint = if color.s < 0.15 { theme::text_muted() } else { theme::readable_on(color, theme::bg(), 5.4) };
     mono(10.)
         .flex()
         .flex_none()
         .items_center()
         .when(lead.is_some(), |d| d.gap(px(4.)))
-        .px(px(5.))
-        .h(px(16.))
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(tint.opacity(0.6))
+        .px(px(7.))
+        .h(px(17.))
+        .rounded_full()
+        .bg(tint.opacity(if theme::is_light() { 0.12 } else { 0.18 }))
         .text_color(tint)
         .children(lead)
         .child(SharedString::from(text.into().to_lowercase()))

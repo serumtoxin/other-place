@@ -192,8 +192,7 @@ impl WatchPage {
             .h(gpui::relative(h))
             .flex()
             .flex_col()
-            .border(theme::border_px())
-            .border_color(if bare { gpui::transparent_black() } else { theme::border() })
+            .when(!bare, |d| d.rounded(theme::radius_md()).shadow(theme::popover_shadow()))
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.overlay_hovered = *hovered;
                 if *hovered {
@@ -248,10 +247,8 @@ impl WatchPage {
                         .bottom_0()
                         .right_0()
                         .size(px(14.))
+                        .rounded_tl(theme::radius_sm())
                         .bg(theme::marker())
-                        .border_l(theme::border_px())
-                        .border_t(theme::border_px())
-                        .border_color(theme::border())
                         .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();

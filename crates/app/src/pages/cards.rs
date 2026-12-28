@@ -297,9 +297,6 @@ pub fn header_with(
         )
         .child(beside)
         .child(div().flex_1())
-        .pb_6()
-        .border_b(theme::border_px())
-        .border_color(theme::border())
 }
 
 pub fn tag_chips(tags: &[String]) -> gpui::Div {
@@ -317,11 +314,8 @@ pub fn social_links(id: &'static str, links: &[twitch::gql::SocialLink]) -> gpui
             .px_2p5()
             .py_1p5()
             .rounded(theme::radius_sm())
-            .border(theme::border_px())
-            .border_color(theme::border())
-            .bg(theme::surface_2())
             .cursor_pointer()
-            .hover(|s| s.bg(theme::surface_3()))
+            .hover(|s| s.bg(theme::hover()))
             .child(widgets::icon("external").size(px(13.)))
             .child(
                 div()

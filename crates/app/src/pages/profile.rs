@@ -226,7 +226,7 @@ fn stat(label: &'static str, value: String) -> impl IntoElement {
 }
 
 impl Render for ProfilePage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let login = self.login.clone();
         let page = match &self.data {
             Load::Loading => return cards::page("profile-page", cards::content().child(widgets::empty_state("Loading channel…"))),
@@ -265,9 +265,6 @@ impl Render for ProfilePage {
 
         let header = div()
             .relative()
-            .pb_8()
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .flex()
             .flex_col()
             .child(
@@ -341,6 +338,8 @@ impl Render for ProfilePage {
                     cx.notify();
                 })
             },
+            window,
+            cx,
         );
 
         let date_w = (cards::column_width() - 30.).min(330.);
@@ -390,7 +389,7 @@ impl Render for ProfilePage {
                             .items_center()
                             .gap_x_4()
                             .gap_y_1()
-                            .p_3()
+                            .py_3()
                             .child(
                                 widgets::mono(15.)
                                     .w(px(date_w))
@@ -414,7 +413,6 @@ impl Render for ProfilePage {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .p_5()
                 .max_w(px(760.))
                 .child(widgets::section_title("Bio"))
                 .child(div().text_sm().text_color(theme::text()).child(if p.description.is_empty() { "No bio.".to_string() } else { p.description.clone() }))

@@ -54,7 +54,7 @@ impl WatchPage {
             }
             return self.slots[0].player.clone().into_any_element();
         }
-        let tiles = div().size_full().flex().flex_col().gap(px(2.)).bg(theme::border());
+        let tiles = div().size_full().flex().flex_col().gap(px(2.)).bg(theme::bg());
         if self.spotlight {
             return tiles
                 .child(div().flex_1().min_h_0().flex().child(self.render_tile(self.active, TileKind::Front, strip, cx)))
@@ -135,10 +135,8 @@ impl WatchPage {
                     .gap_1p5()
                     .px_2()
                     .py_0p5()
-                    .rounded(theme::radius_sm())
+                    .rounded_full()
                     .bg(if focused { theme::accent() } else { theme::overlay() })
-                    .border(theme::border_px())
-                    .border_color(theme::border())
                     .text_color(ink)
                     .child(widgets::icon(if muted { "volume-x" } else { "volume" }).size_3p5().text_color(ink))
                     .max_w(gpui::relative(0.75))

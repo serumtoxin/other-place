@@ -105,18 +105,19 @@ impl ChatView {
             let (uid, login, dn) = (card.user_id.clone(), card.login.clone(), card.display_name.clone());
             let tag = *tag;
             let app_state = self.app_state.clone();
+            let tag_color = theme::tag_color(tag);
+            let active_ink = if theme::contrast(theme::on_tag(), tag_color) >= 4.5 { theme::on_tag() } else { gpui::rgb(0xffffff).into() };
             div()
                 .id(SharedString::from(format!("tag-{}", tag.label())))
-                .px_2()
+                .px_2p5()
                 .py_1()
-                .rounded(theme::radius_sm())
+                .rounded_full()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .border(theme::border_px())
-                .border_color(theme::tag_color(tag))
-                .text_color(if active { theme::on_tag() } else { theme::tag_color(tag) })
-                .when(active, |d| d.bg(theme::tag_color(tag)))
+                .text_color(if active { active_ink } else { theme::ink(tag_color) })
+                .when(active, |d| d.bg(tag_color))
+                .when(!active, |d| d.bg(theme::hover()).hover(|s| s.bg(theme::hover()).text_color(theme::text())))
                 .child(tag.label())
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| {
@@ -140,8 +141,6 @@ impl ChatView {
             .p_3()
             .rounded(theme::radius_md())
             .bg(theme::surface_2())
-            .border(theme::border_px())
-            .border_color(theme::border())
             .shadow(theme::popover_shadow())
             .text_size(px(13.))
             .child(
@@ -328,8 +327,7 @@ impl ChatView {
                 .flex()
                 .flex_col()
                 .bg(theme::surface_2())
-                .border_b(theme::border_px())
-                .border_color(theme::border())
+                .shadow(theme::popover_shadow())
                 .occlude()
                 .child(
                     div()
@@ -339,8 +337,6 @@ impl ChatView {
                         .h(px(32.))
                         .px_3()
                         .flex_none()
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
                         .child(icon("users").size_3p5().text_color(theme::accent_ink()))
                         .child(
                             widgets::label_text(format!("Thread // {count} message{}", if count == 1 { "" } else { "s" }), 10.)
