@@ -625,8 +625,14 @@ impl Render for Root {
             .key_context("Root")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::go_back))
-            .on_action(cx.listener(|_, _: &FocusNextStop, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &FocusPrevStop, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(|this, _: &FocusNextStop, window, cx| {
+                window.focus_next(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrevStop, window, cx| {
+                window.focus_prev(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.settings_open = true;
                 cx.notify();
