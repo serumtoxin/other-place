@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
+    AnyView, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Render, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
 };
 
+use crate::frog;
 use crate::nav::{self, NavRequest};
 use crate::pages::browse::{BrowsePage, CategoryPage};
 use crate::pages::following::FollowingPage;
@@ -69,6 +70,7 @@ pub struct Root {
     watch: Entity<WatchPage>,
     palette: Entity<crate::palette::Palette>,
     page_fade: Option<PageFade>,
+    opened_from: Option<Route>,
 }
 
 const PAGE_FADE_MS: f32 = 130.;
@@ -207,6 +209,7 @@ impl Root {
             profile: None,
             watch,
             page_fade: None,
+            opened_from: None,
         }
     }
 
@@ -254,6 +257,7 @@ impl Root {
             self.tv.update(cx, |t, cx| t.start(window, cx));
         }
         if self.route == Route::Watch && route != Route::Watch {
+            self.frog_leaves(&route, cx);
             if self.watch.read(cx).in_pip() {
                 self.watch.update(cx, |w, cx| {
                     if w.theater {
@@ -306,6 +310,67 @@ impl Root {
         cx.notify();
     }
 
+    fn watch_floats(&self, cx: &App) -> bool {
+        let w = self.watch.read(cx);
+        w.fullscreen || w.theater || w.in_pip()
+    }
+
+    /// Shows the player and starts the stream at once; the frog plays on top meanwhile.
+    fn enter_watch(
+        &mut self,
+        info: Option<WatchInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut WatchPage, &mut Window, &mut Context<WatchPage>),
+    ) {
+        let from = self.route.clone();
+        let from_watch = from == Route::Watch;
+        let animate = !cx.reduce_motion() && !self.settings_open && from != Route::Tv && !self.watch_floats(cx);
+        let prev = self.watch.read(cx).current_frame(cx);
+        self.set_route(Route::Watch, true, window, cx);
+        self.watch.update(cx, |w, cx| start(w, window, cx));
+        let watch = self.watch.read(cx);
+        if from_watch && watch.current_frame(cx).is_some() {
+            return;
+        }
+        match watch.shown_stream(cx).filter(|_| animate) {
+            Some((key, thumbnail)) => {
+                if frog::open(frog::Opening { info, key, thumbnail, from_watch, prev }) {
+                    self.opened_from = Some(from);
+                }
+            }
+            None => frog::cancel(),
+        }
+    }
+
+    /// Call while the player still has its picture.
+    fn frog_leaves(&self, to: &Route, cx: &App) {
+        match self.watch.read(cx).shown_stream(cx) {
+            Some((key, thumbnail)) if !cx.reduce_motion() && *to != Route::Tv && !self.watch_floats(cx) => {
+                frog::back(key, thumbnail, self.watch.read(cx).current_frame(cx));
+            }
+            _ => frog::cancel(),
+        }
+    }
+
+    fn page_view(&self, route: &Route) -> AnyView {
+        match route {
+            Route::Browse => self.browse.clone().into(),
+            Route::Category(_) => match &self.category {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Following => self.following.clone().into(),
+            Route::Tv => self.tv.clone().into(),
+            Route::History => self.history.clone().into(),
+            Route::Profile(_) => match &self.profile {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Watch => self.watch.clone().into(),
+        }
+    }
+
     fn navigate(&mut self, req: NavRequest, window: &mut Window, cx: &mut Context<Self>) {
         match req {
             NavRequest::Browse => self.set_route(Route::Browse, true, window, cx),
@@ -324,16 +389,13 @@ impl Root {
             }
             NavRequest::Profile(login) => self.set_route(Route::Profile(login.to_lowercase()), true, window, cx),
             NavRequest::Watch(info) => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.open(info, window, cx));
+                self.enter_watch(Some(info.clone()), window, cx, |w, window, cx| w.open(info, window, cx));
             }
             NavRequest::WatchInNewTab(info) => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.open_in_new_tab(info, window, cx));
+                self.enter_watch(Some(info.clone()), window, cx, |w, window, cx| w.open_in_new_tab(info, window, cx));
             }
             NavRequest::ResumeWatch => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.resume(window, cx));
+                self.enter_watch(None, window, cx, |w, window, cx| w.resume(window, cx));
             }
             NavRequest::AddStream(login) => {
                 if self.route == Route::Watch || self.watch.read(cx).in_pip() {
@@ -492,20 +554,18 @@ impl Render for Root {
             let dock = crate::chat::dock::ChatDock::global(cx);
             cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
         }
-        let content: AnyView = match &self.route {
-            Route::Browse => self.browse.clone().into(),
-            Route::Category(_) => match &self.category {
-                Some(p) => p.clone().into(),
-                None => self.browse.clone().into(),
-            },
-            Route::Following => self.following.clone().into(),
-            Route::Tv => self.tv.clone().into(),
-            Route::History => self.history.clone().into(),
-            Route::Profile(_) => match &self.profile {
-                Some(p) => p.clone().into(),
-                None => self.browse.clone().into(),
-            },
-            Route::Watch => self.watch.clone().into(),
+        let content = self.page_view(&self.route);
+        let frog = if frog::active() {
+            let watch = self.watch.read(cx);
+            let now = frog::Now {
+                watching: self.route == Route::Watch,
+                key: watch.shown_stream(cx).map(|(key, _)| key),
+                arrival: watch.arrival(cx),
+                blocked: fullscreen || self.settings_open || self.palette.read(cx).open || cx.reduce_motion(),
+            };
+            frog::tick(now, window, cx)
+        } else {
+            frog::Frames::default()
         };
         let fade_now = Instant::now();
         let page_alpha = if let Some(fade) = self.page_fade {
@@ -555,6 +615,24 @@ impl Render for Root {
             0.
         };
         crate::pages::cards::set_page_width(page_width);
+        let (page_x, page_y) = (if list_shown { sidebar_width } else { 0. }, if fullscreen { 0. } else { crate::topbar::height() });
+        let covering = frog.cover.zip(self.opened_from.as_ref()).map(|(old, route)| {
+            let page = self.page_view(route).cached(StyleRefinement::default().size_full());
+            div().absolute().inset_0().bg(theme::bg()).occlude().child(
+                div()
+                    .absolute()
+                    .left(px(old.x - page_x))
+                    .top(px(old.y - page_y))
+                    .w(px(old.w))
+                    .h(px(old.h))
+                    .child(frog::kept(page, old.w, page_width))
+                    .child(div().absolute().inset_0().occlude()),
+            )
+        });
+        let left_strip = frog.strip.map(|at| {
+            let strip = self.watch.update(cx, |w, cx| w.left_strip(window, cx));
+            div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).child(strip)
+        });
         if self.sidebar.read(cx).squeezed != squeezed {
             self.sidebar.update(cx, |s, cx| {
                 s.squeezed = squeezed;
@@ -763,8 +841,15 @@ impl Render for Root {
             .bg(theme::bg())
             .text_color(theme::text())
             .font_family(theme::ui_font())
+            .when(frog.active, |d| d.child(frog::under()))
             .when(!fullscreen, |d| {
-                d.child(AnyView::from(self.topbar.clone()).cached(StyleRefinement::default().w_full().h(px(crate::topbar::height()))))
+                let bar = AnyView::from(self.topbar.clone());
+                let h = px(crate::topbar::height());
+                d.child(if frog::active() {
+                    div().w_full().h(h).flex_none().child(bar).into_any_element()
+                } else {
+                    bar.cached(StyleRefinement::default().w_full().h(h)).into_any_element()
+                })
             })
             .child(
                 div()
@@ -794,6 +879,8 @@ impl Render for Root {
                                     .when(!vertical, |d| d.h_full())
                                     .when(vertical, |d| d.w_full())
                                     .child(content)
+                                    .children(covering)
+                                    .child(gpui::canvas(|b, _, _| frog::set_page(b), |_, _, _, _| {}).absolute().inset_0())
                             )
                             .children(chat_panel),
                     ),
@@ -825,6 +912,8 @@ impl Render for Root {
                         .map(crate::topbar::window_drag_area),
                 )
             })
+            .children(left_strip)
+            .when(frog.active, |d| d.child(frog::over()))
             .children(settings_modal)
             .child(crate::notify::Notifier::global(cx))
             .child(self.palette.clone())

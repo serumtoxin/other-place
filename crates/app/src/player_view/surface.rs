@@ -136,6 +136,28 @@ impl PlayerView {
         }
     }
 
+    /// The current video frame: its width over its height, and a painter that stretches it over the given bounds.
+    #[allow(clippy::type_complexity)]
+    pub fn current_frame(&self) -> Option<(f32, Rc<dyn Fn(Bounds<Pixels>, &mut Window)>)> {
+        let (image, (vw, vh)) = self.video_surface(false, gpui::transparent_black()).frame?;
+        if vw == 0 || vh == 0 {
+            return None;
+        }
+        let paint = move |bounds: Bounds<Pixels>, window: &mut Window| match &image {
+            FrameImage::Atlas { image, buffer } => {
+                let full = size(bounds.size.width * (buffer.0 as f32 / vw as f32), bounds.size.height * (buffer.1 as f32 / vh as f32));
+                window.paint_image(bounds, Bounds::new(bounds.origin, full), Corners::default(), image.clone(), 0, false).ok();
+            }
+            #[cfg(target_os = "macos")]
+            FrameImage::Surface(pb) => window.paint_surface(bounds, pb.clone()),
+            #[cfg(target_os = "windows")]
+            FrameImage::D3d11(texture) => window.paint_surface(bounds, texture.clone()),
+            #[cfg(target_os = "linux")]
+            FrameImage::Dmabuf(dmabuf) => window.paint_surface(bounds, dmabuf.clone()),
+        };
+        Some((vw as f32 / vh as f32, Rc::new(paint)))
+    }
+
     pub(super) fn video_surface(&self, audio_only: bool, bars: gpui::Hsla) -> VideoSurface {
         VideoSurface {
             bars,

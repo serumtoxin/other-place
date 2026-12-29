@@ -289,6 +289,7 @@ impl HistoryPage {
                     }),
                 )
                 .map(|d| nav::middle_click_new_tab(d, info.clone()))
+                .map(|d| crate::frog::source(d, &info, crate::frog::Lift::Row { left: if roomy { 126. } else { 0. }, width: thumb_w }))
                 .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
     }
 }
@@ -460,6 +461,7 @@ impl HistoryPage {
                             app_state.update(cx, |s, cx| s.remove_vod_bookmark(id, cx));
                         }))
                         .map(|d| nav::middle_click_new_tab(d, info.clone()))
+                        .map(|d| crate::frog::source(d, &info, crate::frog::Lift::Row { left: 8., width: bookmark_w }))
                         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
                 }))
                 .into_any_element()

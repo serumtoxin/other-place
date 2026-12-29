@@ -106,6 +106,8 @@ pub struct WatchPage {
     closed: Vec<Tab>,
     tab_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     strip_hovered: bool,
+    strip_scroll: gpui::ScrollHandle,
+    strip_shown: std::cell::Cell<Option<(usize, usize)>>,
     _hidden_refresh: Option<gpui::Task<()>>,
     adding: Option<(Entity<TextInput>, Subscription, AddTo)>,
     add_search: ChannelSearch,
@@ -146,6 +148,8 @@ impl WatchPage {
             closed: Vec::new(),
             tab_menu: None,
             strip_hovered: false,
+            strip_scroll: Default::default(),
+            strip_shown: Default::default(),
             _hidden_refresh: None,
             adding: None,
             add_search: ChannelSearch::default(),
@@ -292,7 +296,16 @@ impl Render for WatchPage {
                             .child(self.render_grid(if strip_over.is_some() { strip_top + 36. } else { 0. }, cx))
                             .child({
                                 let cell = self.video_bounds.clone();
-                                gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().size_full()
+                                let console = self.slots.len() == 1 && !floating;
+                                gpui::canvas(
+                                    move |b, _, _| {
+                                        cell.set(b);
+                                        crate::frog::set_video(b, console);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0()
                             })
                             .children(overlay.then(|| self.render_overlay_chat(&settings, bare, cx)))
                             .children(strip_over.map(|s| {

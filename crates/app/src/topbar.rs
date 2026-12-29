@@ -12,6 +12,7 @@ use gpui::{
 use gpui::{CursorStyle, Decorations, ResizeEdge};
 use twitch::helix::ChannelResult;
 
+use crate::frog;
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
@@ -422,6 +423,7 @@ impl TopBar {
                             .cursor_pointer()
                             .when(i == self.selected, |d| d.bg(theme::accent_soft()))
                             .hover(|s| s.bg(theme::hover()))
+                            .map(|d| frog::source(d, &WatchInfo::live(&r.login), frog::Lift::Face { left: 6., size: 32., avatar: r.avatar.clone() }))
                             .child(widgets::live_avatar(r.avatar.clone(), px(32.), live))
                             .child(
                                 div()
@@ -483,6 +485,7 @@ impl TopBar {
         {
             let mut dot = self.dot.borrow_mut();
             dot.slots = [None; DOT_SLOTS];
+            frog::forget_link();
             if (fit.search.is_none() && self.search_open) || fit.nav_menu {
                 dot.hide_now();
             }
@@ -546,6 +549,7 @@ impl TopBar {
                     .hover(|s| s.text_color(theme::text()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child("pages")
+                    .when(self.watching, |d| d.relative().map(dip).child(frog::mark(frog::Mark::Link)))
                     .child(widgets::icon("chevron-down").size(px(10.)).text_color(if self.menu_open { theme::text() } else { theme::text_muted() }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !crate::clicks::just_dismissed("topbar-pages") {
@@ -584,6 +588,7 @@ impl TopBar {
                 .hover(|s| s.text_color(theme::text()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
+                .when(id == "nav-watching", |d| d.relative().map(dip).child(frog::mark(frog::Mark::Link)))
                 .child(
                     gpui::canvas(
                         move |bounds, _, _| measure.borrow_mut().slots[slot] = Some(bounds),
@@ -657,7 +662,13 @@ impl TopBar {
                     .on_click(|_, _, cx| nav::navigate(cx, NavRequest::Browse))
                     .child({
                         let icon = crate::app_icon::size(mark, mark);
-                        gpui::img(crate::app_icon::image()).w(icon.width).h(icon.height).flex_none()
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(icon.width)
+                            .h(icon.height)
+                            .child(gpui::img(crate::app_icon::image()).w(icon.width).h(icon.height).flex_none().when(frog::logo_hidden(), |i| i.opacity(0.)))
+                            .child(frog::mark(frog::Mark::Logo))
                     })
                     .when(fit.wordmark, |d| {
                         d.child(
@@ -797,6 +808,12 @@ impl TopBar {
             .children(buttons)
             .into_any_element()
     }
+}
+
+/// The "watching" link gives a little when the frog drops a stream on it.
+fn dip(link: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    let n = frog::link_dip();
+    link.top(px(2.6 * n)).when(n > 0.15, |d| d.text_color(theme::accent_ink()))
 }
 
 pub fn height() -> f32 {
