@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::chat::dock::ChatDock;
+use crate::frog;
 use crate::nav::{self, NavRequest};
 use crate::pages::cards::{self, StreamerMenu};
 use crate::player_view::WatchInfo;
@@ -247,7 +248,7 @@ impl Sidebar {
                         div()
                             .relative()
                             .flex_none()
-                            .child(sidebar_avatar(r.avatar, px(30.)))
+                            .child(sidebar_avatar(r.avatar.clone(), px(30.)))
                             .when(played, |d| {
                                 d.child(
                                     div()
@@ -318,6 +319,7 @@ impl Sidebar {
                         cx.notify();
                     }))
                     .map(|d| nav::middle_click_new_tab(d, info.clone()))
+                    .map(|d| frog::source(d, &info, frog::Lift::Face { left: 6., size: 30., avatar: r.avatar }))
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
             }));
         let top_fade = div()

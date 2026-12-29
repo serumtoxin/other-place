@@ -1,5 +1,6 @@
-use gpui::{App, AppContext, Entity, EventEmitter, Global, InteractiveElement, MouseButton};
+use gpui::{App, AppContext, Entity, EventEmitter, Global, InteractiveElement, MouseButton, ParentElement};
 
+use crate::frog;
 use crate::player_view::WatchInfo;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,8 +39,8 @@ pub fn navigate(cx: &mut App, req: NavRequest) {
     nav.update(cx, |_, cx| cx.emit(req));
 }
 
-pub fn middle_click_new_tab<E: InteractiveElement>(el: E, info: WatchInfo) -> E {
-    el.on_mouse_down(MouseButton::Middle, move |_, _, cx| {
+pub fn middle_click_new_tab<E: InteractiveElement + ParentElement>(el: E, info: WatchInfo) -> E {
+    frog::source(el, &info, frog::Lift::Card).on_mouse_down(MouseButton::Middle, move |_, _, cx| {
         cx.stop_propagation();
         navigate(cx, NavRequest::WatchInNewTab(info.clone()));
     })

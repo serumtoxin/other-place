@@ -7,6 +7,7 @@ mod chat;
 mod clicks;
 mod components;
 mod emote_store;
+mod frog;
 mod hover;
 mod http;
 mod images;
