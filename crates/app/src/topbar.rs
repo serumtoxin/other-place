@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext, AsyncApp, Context, Entity, FontWeight, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Task, WeakEntity, Window, WindowControlArea, div, prelude::*, px,
+    AppContext, AsyncApp, Bounds, Context, Entity, FontWeight, Focusable, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Render, SpringConfig, SpringState, StatefulInteractiveElement, Styled,
+    Subscription, Task, WeakEntity, Window, WindowControlArea, div, point, prelude::*, px, size,
 };
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use gpui::{CursorStyle, Decorations, ResizeEdge};
@@ -20,6 +22,214 @@ use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput};
 use crate::widgets::{self, Tooltip};
 
+const DOT_SLOTS: usize = 6;
+const DOT_SIZE: f32 = 4.;
+const DOT_SPRING: SpringConfig = SpringConfig::new(640., 46., 1.);
+const DOT_SETTLE: f32 = 0.15;
+const DOT_FADE_MS: f32 = 150.;
+
+struct NavDot {
+    slots: [Option<Bounds<Pixels>>; DOT_SLOTS],
+    slot: Option<usize>,
+    initialized: bool,
+    left: SpringState,
+    target: f32,
+    alpha: f32,
+    fade_from: f32,
+    fade_to: f32,
+    fade_start: Instant,
+    fade_ms: f32,
+    pos: (f32, f32),
+    last: Instant,
+}
+
+impl NavDot {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            slots: [None; DOT_SLOTS],
+            slot: None,
+            initialized: false,
+            left: SpringState::default(),
+            target: 0.,
+            alpha: 0.,
+            fade_from: 0.,
+            fade_to: 0.,
+            fade_start: now,
+            fade_ms: 0.,
+            pos: (0., 0.),
+            last: now,
+        }
+    }
+
+    fn hide_now(&mut self) {
+        self.initialized = true;
+        self.slot = None;
+        self.alpha = 0.;
+        self.fade_from = 0.;
+        self.fade_to = 0.;
+        self.fade_ms = 0.;
+        self.left.velocity = 0.;
+    }
+
+    fn start_fade(&mut self, to: f32, now: Instant) {
+        if self.fade_to == to && self.fade_ms > 0. {
+            return;
+        }
+        if self.alpha == to {
+            self.fade_to = to;
+            self.fade_ms = 0.;
+            return;
+        }
+        self.fade_from = self.alpha;
+        self.fade_to = to;
+        self.fade_start = now;
+        self.fade_ms = DOT_FADE_MS;
+    }
+
+    fn advance(&mut self, desired: Option<usize>, now: Instant, reduce: bool) -> (Option<(Bounds<Pixels>, f32)>, bool) {
+        let desired_bounds = desired.and_then(|i| self.slots[i]);
+        let desired = desired.filter(|_| desired_bounds.is_some());
+        let target = desired_bounds.map(|b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+
+        if !self.initialized {
+            self.initialized = true;
+            self.last = now;
+            self.fade_from = 0.;
+            self.fade_to = 0.;
+            self.fade_ms = 0.;
+            self.fade_start = now;
+            if let Some((tx, ty)) = target {
+                self.slot = desired;
+                self.left = SpringState { position: tx, velocity: 0. };
+                self.target = tx;
+                self.pos = (tx, ty);
+                self.alpha = 1.;
+                self.fade_to = 1.;
+            } else {
+                self.slot = None;
+                self.alpha = 0.;
+            }
+            return self.out(false);
+        }
+
+        let dt = now.saturating_duration_since(self.last).as_secs_f32();
+        self.last = now;
+        let was_moving = self.slot.is_some() && !DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE);
+        let was_fading = self.fade_ms > 0.;
+        let mut step_dt = dt;
+
+        match (self.slot, desired) {
+            (None, Some(new)) => {
+                if let Some((tx, _)) = target {
+                    self.slot = Some(new);
+                    self.left = SpringState { position: tx, velocity: 0. };
+                    self.target = tx;
+                    self.start_fade(1., now);
+                    self.last = now;
+                    step_dt = 0.;
+                }
+            }
+            (Some(old), Some(new)) => {
+                if let Some((tx, _)) = target {
+                    if old == new {
+                        if !was_moving && !was_fading && self.alpha >= 0.999 {
+                            self.left = SpringState { position: tx, velocity: 0. };
+                            self.target = tx;
+                            self.last = now;
+                            step_dt = 0.;
+                        } else {
+                            self.target = tx;
+                        }
+                    } else {
+                        self.slot = Some(new);
+                        self.target = tx;
+                        if !was_moving {
+                            self.last = now;
+                            step_dt = 0.;
+                        }
+                        if self.alpha < 0.999 {
+                            self.start_fade(1., now);
+                        }
+                    }
+                }
+            }
+            (Some(_), None) => {
+                self.slot = None;
+                self.left.velocity = 0.;
+                self.target = self.left.position;
+                self.last = now;
+                step_dt = 0.;
+                self.start_fade(0., now);
+            }
+            (None, None) => {
+                self.left.velocity = 0.;
+                self.last = now;
+                step_dt = 0.;
+            }
+        }
+
+        let mut spring_moving = false;
+        if self.slot.is_some() {
+            if reduce {
+                self.left = SpringState { position: self.target, velocity: 0. };
+            } else if step_dt > 0. && !DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                self.left = DOT_SPRING.step(self.left, self.target, step_dt);
+                if DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                    self.left = SpringState { position: self.target, velocity: 0. };
+                } else {
+                    spring_moving = true;
+                }
+            } else if DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                self.left = SpringState { position: self.target, velocity: 0. };
+            } else {
+                spring_moving = true;
+            }
+        } else {
+            self.left.velocity = 0.;
+        }
+
+        let fade_moving = if self.fade_ms > 0. {
+            if reduce {
+                self.alpha = self.fade_to;
+                self.fade_ms = 0.;
+                false
+            } else {
+                let t = now.saturating_duration_since(self.fade_start).as_secs_f32() * 1000. / self.fade_ms;
+                if t >= 1. {
+                    self.alpha = self.fade_to;
+                    self.fade_ms = 0.;
+                    false
+                } else {
+                    self.alpha = self.fade_from + (self.fade_to - self.fade_from) * (1. - (1. - t).powi(3));
+                    true
+                }
+            }
+        } else {
+            if reduce {
+                self.alpha = self.fade_to;
+            }
+            false
+        };
+
+        if let Some((_, ty)) = target {
+            self.pos = (self.left.position, ty);
+        }
+
+        self.out(spring_moving || fade_moving)
+    }
+
+    fn out(&self, moving: bool) -> (Option<(Bounds<Pixels>, f32)>, bool) {
+        let shown = (self.alpha > 0.001).then(|| {
+            (
+                Bounds::new(point(px(self.pos.0), px(self.pos.1)), size(px(DOT_SIZE), px(DOT_SIZE))),
+                self.alpha,
+            )
+        });
+        (shown, moving)
+    }
+}
+
 pub struct TopBar {
     search: Entity<TextInput>,
     results: Vec<ChannelResult>,
@@ -33,7 +243,9 @@ pub struct TopBar {
     pub can_go_back: bool,
     pub active: ActivePage,
     pub watching: bool,
+    pub settings_open: bool,
     menu_open: bool,
+    dot: Rc<RefCell<NavDot>>,
     _subs: Vec<Subscription>,
 }
 
@@ -63,7 +275,9 @@ impl TopBar {
             can_go_back: false,
             active: ActivePage::Browse,
             watching: false,
+            settings_open: false,
             menu_open: false,
+            dot: Rc::new(RefCell::new(NavDot::new())),
             _subs: subs,
         }
     }
@@ -266,6 +480,13 @@ impl TopBar {
         let mark_w = f32::from(crate::app_icon::size(mark_height(chrome), mark_height(chrome)).width);
         let name_chars = me.as_ref().map(|m| unicode_segmentation::UnicodeSegmentation::graphemes(widgets::shorten_name(&m.login).as_ref(), true).count());
         let fit = Fit::pick(width, left_pad(chrome), mark_w, right, name_chars, self.watching);
+        {
+            let mut dot = self.dot.borrow_mut();
+            dot.slots = [None; DOT_SLOTS];
+            if (fit.search.is_none() && self.search_open) || fit.nav_menu {
+                dot.hide_now();
+            }
+        }
         self.masthead(chrome, fit, window, focused, me, results, cx)
     }
 
@@ -348,7 +569,8 @@ impl TopBar {
         results: Option<gpui::Stateful<gpui::Div>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let link = |id: &'static str, label: &'static str, active: bool, req: NavRequest| {
+        let link = |id: &'static str, label: &'static str, slot: usize, active: bool, req: NavRequest| {
+            let measure = self.dot.clone();
             widgets::mono(12.5)
                 .id(id)
                 .flex()
@@ -362,7 +584,13 @@ impl TopBar {
                 .hover(|s| s.text_color(theme::text()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
-                .child(div().size(px(4.)).rounded_full().when(active, |d| d.bg(theme::accent())))
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| measure.borrow_mut().slots[slot] = Some(bounds),
+                        |_, _, _, _| {},
+                    )
+                    .size(px(DOT_SIZE)),
+                )
                 .on_click(move |_, _, cx| nav::navigate(cx, req.clone()))
         };
         let visible = self.app_state.read(cx).settings.layout.chat_visible;
@@ -370,6 +598,42 @@ impl TopBar {
         let searching = fit.search.is_none() && self.search_open;
         let mark = if fit.chat_label { mark_height(chrome) } else { 28. };
         let buttons = window_buttons(window);
+        let dot_slot = if self.settings_open {
+            None
+        } else {
+            match a {
+                ActivePage::Browse => Some(0),
+                ActivePage::Following => Some(1),
+                ActivePage::Tv => Some(2),
+                ActivePage::History => Some(3),
+                ActivePage::Watch if self.watching => Some(4),
+                _ => None,
+            }
+        };
+        let dot = self.dot.clone();
+        let dot_overlay = gpui::canvas(
+            move |_, window, cx| {
+                let (shown, moving) = dot.borrow_mut().advance(dot_slot, Instant::now(), cx.reduce_motion());
+                if moving {
+                    window.request_animation_frame();
+                }
+                shown
+            },
+            |_, shown: Option<(Bounds<Pixels>, f32)>, window, _| {
+                if let Some((bounds, alpha)) = shown {
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        px(DOT_SIZE / 2.),
+                        theme::accent().opacity(alpha),
+                        px(0.),
+                        gpui::transparent_black(),
+                        Default::default(),
+                    ));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .id("topbar")
             .relative()
@@ -412,18 +676,20 @@ impl TopBar {
                 } else {
                     div()
                         .id("topbar-nav")
+                        .relative()
                         .flex()
                         .items_center()
                         .min_w_0()
                         .flex_shrink_1()
                         .overflow_x_scroll()
                         .gap(px(fit.nav_gap))
-                        .child(link("nav-browse", "browse", a == ActivePage::Browse, NavRequest::Browse))
-                        .child(link("nav-following", "following", a == ActivePage::Following, NavRequest::Following))
-                        .child(link("nav-tv", "tv", a == ActivePage::Tv, NavRequest::Tv))
-                        .child(link("nav-history", "history", a == ActivePage::History, NavRequest::History))
-                        .when(self.watching, |d| d.child(link("nav-watching", "watching", a == ActivePage::Watch, NavRequest::ResumeWatch)))
-                        .child(link("nav-settings", "settings", false, NavRequest::Settings))
+                        .child(link("nav-browse", "browse", 0, a == ActivePage::Browse, NavRequest::Browse))
+                        .child(link("nav-following", "following", 1, a == ActivePage::Following, NavRequest::Following))
+                        .child(link("nav-tv", "tv", 2, a == ActivePage::Tv, NavRequest::Tv))
+                        .child(link("nav-history", "history", 3, a == ActivePage::History, NavRequest::History))
+                        .when(self.watching, |d| d.child(link("nav-watching", "watching", 4, a == ActivePage::Watch, NavRequest::ResumeWatch)))
+                        .child(link("nav-settings", "settings", 5, false, NavRequest::Settings))
+                        .child(dot_overlay)
                         .into_any_element()
                 })
                 .child(
@@ -912,6 +1178,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_dot_glides_within_a_quarter_to_a_third_of_a_second() {
+        for distance in [30., 70., 120., 180.] {
+            let mut state = SpringState::default();
+            let mut elapsed = 0.;
+            while !DOT_SPRING.is_settled(state, distance, DOT_SETTLE) && elapsed < 1. {
+                state = DOT_SPRING.step(state, distance, 1. / 60.);
+                elapsed += 1. / 60.;
+            }
+            assert!(DOT_SPRING.is_settled(state, distance, DOT_SETTLE), "distance {distance} never settled");
+            assert!((0.21..=0.36).contains(&elapsed), "distance {distance} settled in {elapsed}s");
+        }
+    }
+
+    #[test]
+    fn a_mid_flight_dot_redirects_from_where_it_is() {
+        let mut state = SpringState::default();
+        for _ in 0..3 {
+            state = DOT_SPRING.step(state, 120., 1. / 60.);
+        }
+        let carried = state.position;
+        assert!(carried > 0. && carried < 120.);
+        let mut next = DOT_SPRING.step(state, -40., 1. / 60.);
+        assert!(
+            (next.position - carried).abs() < 12. && next.position < 60.,
+            "redirect should carry on from {carried} instead of jumping, got {}",
+            next.position
+        );
+        for _ in 0..30 {
+            next = DOT_SPRING.step(next, -40., 1. / 60.);
+        }
+        assert!(DOT_SPRING.is_settled(next, -40., 1.));
     }
 
     #[test]

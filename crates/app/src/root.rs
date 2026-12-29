@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
     AnyView, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Render, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
@@ -66,6 +68,28 @@ pub struct Root {
     profile: Option<Entity<ProfilePage>>,
     watch: Entity<WatchPage>,
     palette: Entity<crate::palette::Palette>,
+    page_fade: Option<PageFade>,
+}
+
+const PAGE_FADE_MS: f32 = 130.;
+const PAGE_FADE_LEAD_MS: u64 = 10;
+
+#[derive(Clone, Copy)]
+struct PageFade {
+    from: f32,
+    start: Instant,
+    ms: f32,
+}
+
+impl PageFade {
+    fn alpha(&self, now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() * 1000. / self.ms).clamp(0., 1.);
+        self.from + (1. - self.from) * (1. - (1. - t).powi(3))
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start).as_secs_f32() * 1000. >= self.ms
+    }
 }
 
 fn debug_open_request(target: &str) -> Option<NavRequest> {
@@ -182,12 +206,40 @@ impl Root {
             settings: cx.new(|cx| SettingsPage::new(window, cx)),
             profile: None,
             watch,
+            page_fade: None,
         }
+    }
+
+    fn set_settings_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_open == open {
+            return;
+        }
+        self.settings_open = open;
+        self.topbar.update(cx, |t, cx| {
+            t.settings_open = open;
+            cx.notify();
+        });
+        cx.notify();
     }
 
     fn set_route(&mut self, route: Route, push: bool, window: &mut Window, cx: &mut Context<Self>) {
         if route == self.route {
             return;
+        }
+        let fade = !matches!(self.route, Route::Watch | Route::Tv) && !matches!(route, Route::Watch | Route::Tv);
+        if fade && !cx.reduce_motion() {
+            let now = Instant::now();
+            let from = match self.page_fade {
+                Some(prev) if !prev.done(now) => prev.alpha(now),
+                _ => 0.,
+            };
+            self.page_fade = Some(PageFade {
+                from,
+                start: now - Duration::from_millis(PAGE_FADE_LEAD_MS),
+                ms: PAGE_FADE_MS,
+            });
+        } else {
+            self.page_fade = None;
         }
         if self.route == Route::Tv && route != Route::Tv {
             self.tv.update(cx, |t, cx| t.leave(cx));
@@ -268,8 +320,7 @@ impl Root {
             NavRequest::ToggleVertical => self.toggle_vertical(window, cx),
             NavRequest::History => self.set_route(Route::History, true, window, cx),
             NavRequest::Settings => {
-                self.settings_open = !self.settings_open;
-                cx.notify();
+                self.set_settings_open(!self.settings_open, cx);
             }
             NavRequest::Profile(login) => self.set_route(Route::Profile(login.to_lowercase()), true, window, cx),
             NavRequest::Watch(info) => {
@@ -349,23 +400,6 @@ impl Root {
             }
         });
     }
-}
-
-fn page_turn(route: &Route) -> Option<impl IntoElement> {
-    if matches!(route, Route::Watch | Route::Tv) {
-        return None;
-    }
-    use gpui::AnimationExt as _;
-    let id = gpui::ElementId::Name(format!("page-turn-{route:?}").into());
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .bg(theme::bg())
-            .with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(280)), |el, t| {
-                el.opacity((1. - t).powi(2))
-            }),
-    )
 }
 
 const PAGE_MIN: f32 = 440.0;
@@ -473,10 +507,26 @@ impl Render for Root {
             },
             Route::Watch => self.watch.clone().into(),
         };
-        let content = if self.route == Route::Watch || self.route == Route::Tv {
+        let fade_now = Instant::now();
+        let page_alpha = if let Some(fade) = self.page_fade {
+            if cx.reduce_motion() || fade.done(fade_now) {
+                self.page_fade = None;
+                1.
+            } else {
+                window.request_animation_frame();
+                fade.alpha(fade_now)
+            }
+        } else {
+            1.
+        };
+        let content: gpui::AnyElement = if self.route == Route::Watch || self.route == Route::Tv {
             content.into_any_element()
         } else {
-            content.cached(StyleRefinement::default().size_full()).into_any_element()
+            div()
+                .size_full()
+                .opacity(page_alpha)
+                .child(content.cached(StyleRefinement::default().size_full()))
+                .into_any_element()
         };
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -574,8 +624,7 @@ impl Render for Root {
                 .occlude()
                 .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_open = false;
-                    cx.notify();
+                    this.set_settings_open(false, cx);
                 }))
                 .child(
                     div()
@@ -615,8 +664,7 @@ impl Render for Root {
                         .child(
                             div().absolute().top_3().right_3().child(
                                 crate::widgets::icon_button("close-settings", "x", cx.listener(|this, _, _, cx| {
-                                    this.settings_open = false;
-                                    cx.notify();
+                                    this.set_settings_open(false, cx);
                                 }))
                                 .tooltip(|_, cx| crate::widgets::Tooltip::view("Close (Esc)", cx)),
                             ),
@@ -640,29 +688,25 @@ impl Render for Root {
                 this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.settings_open = true;
-                cx.notify();
+                this.set_settings_open(true, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseSettings, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
-                    cx.notify();
+                    this.set_settings_open(false, cx);
                 } else {
                     cx.propagate();
                 }
             }))
             .capture_action(cx.listener(|this, _: &crate::player_view::ExitFullscreen, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
+                    this.set_settings_open(false, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .capture_action(cx.listener(|this, _: &crate::widgets::input::Escape, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
+                    this.set_settings_open(false, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -750,7 +794,6 @@ impl Render for Root {
                                     .when(!vertical, |d| d.h_full())
                                     .when(vertical, |d| d.w_full())
                                     .child(content)
-                                    .children(page_turn(&self.route)),
                             )
                             .children(chat_panel),
                     ),
@@ -843,6 +886,20 @@ mod tests {
         assert!(layout.is_vertical(chat_below_width() - 0.5, 700.));
         assert!(layout.is_vertical(440., 760.));
         assert_eq!(layout.chat_position, crate::settings::ChatPosition::Side);
+    }
+
+    #[test]
+    fn page_fade_settles_quickly_and_carries_from_where_it_is() {
+        let now = Instant::now();
+        let fade = PageFade { from: 0., start: now, ms: PAGE_FADE_MS };
+        assert!(PAGE_FADE_MS < 200.);
+        assert!(!fade.done(now + std::time::Duration::from_millis(40)));
+        let early = fade.alpha(now + std::time::Duration::from_millis(80));
+        assert!(early >= 0.85, "80ms into the fade should already be mostly visible ({early})");
+        assert!(fade.done(now + std::time::Duration::from_millis(160)));
+        assert_eq!(fade.alpha(now + std::time::Duration::from_millis(160)), 1.);
+        let carried = PageFade { from: early, start: now, ms: PAGE_FADE_MS };
+        assert!(carried.alpha(now) >= early);
     }
 
     #[test]
