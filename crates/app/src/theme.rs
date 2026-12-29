@@ -287,7 +287,7 @@ pub fn readable_on(fg: Hsla, bg: Hsla, min: f32) -> Hsla {
 }
 
 pub fn link() -> Hsla {
-    readable_on(accent_hover(), bg(), 4.5)
+    readable_on(accent_hover(), bg(), 5.75)
 }
 
 pub fn accent_ink() -> Hsla {
@@ -500,5 +500,27 @@ impl gpui::Element for VideoLayer {
         cx: &mut gpui::App,
     ) {
         on_video(|| self.0.paint(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_text_meets_contrast_on_every_paper_surface() {
+        set_theme("ink", Scheme::Light);
+        for backdrop in [bg(), surface(), surface_2(), surface_3(), well()] {
+            for ink in [text(), text_muted(), text_dim(), accent(), success(), danger(), secondary(), link(), accent_ink()] {
+                assert!(
+                    contrast(ink, backdrop) >= 4.5,
+                    "ink {ink:?} on {backdrop:?} is only {:.2}",
+                    contrast(ink, backdrop)
+                );
+            }
+        }
+        assert!(contrast(on_accent(), accent()) >= 4.5);
+        assert!(contrast(on_media(), live()) >= 4.5);
+        assert!(contrast(on_marker(), marker()) >= 4.5);
     }
 }

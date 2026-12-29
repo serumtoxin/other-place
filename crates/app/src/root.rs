@@ -374,6 +374,12 @@ const PAGE_MIN_H: f32 = 220.0;
 const CHAT_MIN_H: f32 = 160.0;
 const CHAT_GRIP: f32 = 4.0;
 
+/// Width below which the page and the narrowest chat column no longer fit
+/// side by side next to the folded channel rail.
+pub(crate) fn chat_below_width() -> f32 {
+    crate::sidebar::width(true) + PAGE_MIN + CHAT_MIN + CHAT_GRIP
+}
+
 #[derive(Debug, PartialEq)]
 struct Columns {
     rail: bool,
@@ -826,6 +832,17 @@ mod tests {
             assert_eq!(theater_drag_right(true, true, cols.chat), 0.);
         }
         assert_eq!(theater_drag_right(false, false, 340.), 0.);
+    }
+
+    #[test]
+    fn narrow_windows_stack_chat_without_touching_the_saved_position() {
+        let layout = crate::settings::LayoutSettings::default();
+        assert_eq!(layout.chat_position, crate::settings::ChatPosition::Side);
+        assert!(!layout.is_vertical(900., 700.));
+        assert!(!layout.is_vertical(chat_below_width(), 700.));
+        assert!(layout.is_vertical(chat_below_width() - 0.5, 700.));
+        assert!(layout.is_vertical(440., 760.));
+        assert_eq!(layout.chat_position, crate::settings::ChatPosition::Side);
     }
 
     #[test]

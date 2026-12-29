@@ -382,13 +382,22 @@ impl MessageElement {
         };
         let action = msg.kind == MessageKind::Action;
         if let Some(t) = self.tag.filter(|_| s.mark_style.label) {
-            toks.push(Tok::Text { text: t.label().to_uppercase().into(), color: theme::tag_color(t), bold: true, scale: 0.75, hit: None, border: Some(theme::tag_color(t)) });
+            let tag_ink = if theme::is_light() { theme::readable_on(theme::tag_color(t), theme::bg(), 4.5) } else { theme::tag_color(t) };
+            toks.push(Tok::Text {
+                text: t.label().to_uppercase().into(),
+                color: tag_ink,
+                bold: true,
+                scale: 0.75,
+                hit: None,
+                border: Some(theme::tag_color(t)),
+            });
         }
         let name_color = match self.tag.filter(|_| s.mark_style.name_color) {
             Some(t) => theme::tag_color(t),
             None => line.name_color,
         };
-        let name_color = theme::readable_on(name_color, theme::surface(), 4.5);
+        let mark_bg = if theme::is_light() { theme::bg() } else { theme::surface() };
+        let name_color = theme::readable_on(name_color, mark_bg, 4.5);
         toks.push(Tok::Text {
             text: if action { name.into() } else { format!("{name}:").into() },
             color: fade(name_color),
@@ -397,7 +406,7 @@ impl MessageElement {
             hit: Some(Hit::Name { user_id: msg.user_id.clone(), login: msg.login.clone(), display_name: msg.display_name.clone() }),
             border: self.tag.filter(|_| s.mark_style.name_border).map(|t| theme::tag_color(t).into()),
         });
-        let body_color = if action { fade(theme::readable_on(line.name_color, theme::surface(), 4.5)) } else { text_color };
+        let body_color = if action { fade(theme::readable_on(line.name_color, mark_bg, 4.5)) } else { text_color };
         if msg.deleted && !s.show_deleted {
             toks.push(text("<message deleted>".into(), theme::text_dim().into()));
             return toks;
@@ -422,7 +431,7 @@ impl MessageElement {
                 }
                 Fragment::Link(u) => {
                     let target = if u.starts_with("http") { u.to_string() } else { format!("https://{u}") };
-                    toks.push(Tok::Text { text: u.clone(), color: fade(theme::accent_hover().into()), bold: false, scale: 1.0, hit: Some(Hit::Link(target)), border: None });
+                    toks.push(Tok::Text { text: u.clone(), color: fade(theme::link()), bold: false, scale: 1.0, hit: Some(Hit::Link(target)), border: None });
                 }
             }
         }
