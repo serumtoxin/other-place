@@ -1,6 +1,6 @@
 use gpui::{
-    ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    ScrollHandle, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 
 use crate::nav::{self, NavRequest};
@@ -9,6 +9,9 @@ use crate::theme;
 use crate::widgets;
 
 pub const CARD_W: f32 = 300.;
+pub const LIVE_GAP_X: f32 = 24.;
+pub const LIVE_GAP_Y: f32 = 28.;
+pub const LIVE_WASH: f32 = 8.;
 
 static PAGE_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -41,6 +44,23 @@ pub fn heading_size(size: f32) -> f32 {
 
 pub fn fit_column(w: f32) -> f32 {
     w.min(column_width())
+}
+
+pub fn live_columns(width: f32) -> usize {
+    let tile = |n: usize| (width - LIVE_GAP_X * n.saturating_sub(1) as f32) / n as f32;
+    let mut n = (((width + LIVE_GAP_X) / (252. + LIVE_GAP_X)).round() as usize).max(1);
+    while n > 1 && tile(n) < 208. {
+        n -= 1;
+    }
+    while tile(n) > 340. && tile(n + 1) >= 208. {
+        n += 1;
+    }
+    n
+}
+
+pub fn live_tile_width(width: f32, cols: usize) -> f32 {
+    let cols = cols.max(1);
+    (width - LIVE_GAP_X * (cols - 1) as f32) / cols as f32
 }
 
 fn thumb_frame(url: String, w: f32, h: f32, group: &'static str) -> gpui::Div {
@@ -108,6 +128,143 @@ pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, upti
         .child(widgets::mono(10.5).text_color(theme::text_dim()).child(meta))
         .map(|d| nav::middle_click_new_tab(d, watch.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
+}
+
+pub fn live_stream_card(
+    ix: usize,
+    info: WatchInfo,
+    viewers: u64,
+    width: f32,
+    focus: Option<gpui::FocusHandle>,
+    focused: bool,
+) -> gpui::Stateful<Div> {
+    let watch = info.clone();
+    let profile = info.channel_login.clone();
+    let radius = theme::radius_md();
+    let thumb_h = width * 9. / 16.;
+    let wash = div()
+        .absolute()
+        .top(px(-LIVE_WASH))
+        .left(px(-LIVE_WASH))
+        .right(px(-LIVE_WASH))
+        .bottom(px(-LIVE_WASH))
+        .rounded(px(12.))
+        .border(px(2.))
+        .border_color(if focused { theme::accent() } else { gpui::transparent_black() })
+        .bg(if focused { theme::accent_soft() } else { gpui::transparent_black() })
+        .when(!focused, |d| d.group_hover("live-tile", |s| s.bg(theme::hover())));
+    let thumb = div()
+        .relative()
+        .w(px(width))
+        .h(px(thumb_h))
+        .flex_none()
+        .rounded(radius)
+        .overflow_hidden()
+        .bg(theme::well())
+        .border(theme::border_px())
+        .border_color(if focused { theme::accent() } else { theme::border() })
+        .when(!focused, |d| d.group_hover("live-tile", |s| s.border_color(theme::text())))
+        .when(!info.thumbnail.is_empty(), |d| d.child(widgets::framed_img(info.thumbnail.clone(), radius, theme::border_w())));
+    let name = div()
+        .id("name")
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .child(widgets::display_name(&info.channel_name, 18.).line_height(px(23.)).text_color(theme::text()))
+        .hover(|s| s.underline())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            nav::navigate(cx, NavRequest::Profile(profile.clone()));
+        });
+    let category = if info.game.trim().is_empty() {
+        div()
+            .child(widgets::mono(10.5).line_height(px(15.)).text_color(theme::text_dim()).child("no category"))
+            .into_any_element()
+    } else {
+        let target = info.game.clone();
+        div()
+            .id("game")
+            .min_w_0()
+            .cursor_pointer()
+            .text_color(theme::text_dim())
+            .hover(|s| s.underline().text_color(theme::text()))
+            .child(
+                widgets::fit_text("game", info.game.to_lowercase(), 1)
+                    .font_family(theme::mono_font())
+                    .text_size(px(10.5))
+                    .line_height(px(15.)),
+            )
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                nav::navigate(cx, NavRequest::Category(target.clone()));
+            })
+            .into_any_element()
+    };
+    div()
+        .id(("browse-live", ix))
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .cursor_pointer()
+        .group("live-tile")
+        .when_some(focus, |d, f| d.track_focus(&f))
+        .map(|d| nav::middle_click_new_tab(d, info.clone()))
+        .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
+        .child(wash)
+        .child(thumb)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .pt(px(9.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(name)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .relative()
+                                .top(px(3.))
+                                .items_center()
+                                .gap(px(5.))
+                                .child(div().size(px(5.)).rounded_full().bg(theme::live()))
+                                .child(widgets::mono(10.5).line_height(px(14.)).text_color(theme::text()).child(widgets::format_count(viewers))),
+                        ),
+                )
+                .child(
+                    widgets::fit_text("title", info.title.clone(), 1)
+                        .font_family(theme::mono_font())
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(theme::text_muted()),
+                )
+                .child(category),
+        )
+}
+
+pub fn page_scrolled(id: &'static str, scroll: &ScrollHandle, children: impl IntoIterator<Item = AnyElement>) -> Div {
+    div().relative().size_full().child(
+        div()
+            .id(id)
+            .absolute()
+            .inset_0()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .flex()
+            .flex_col()
+            .items_center()
+            .children(children),
+    )
 }
 
 #[derive(Clone)]
@@ -332,4 +489,20 @@ fn short_url(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let rest = rest.strip_prefix("www.").unwrap_or(rest);
     rest.trim_end_matches('/').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_grid_columns_follow_the_page_width() {
+        for (width, cols) in [(808., 3), (952., 4), (1064., 4), (612., 2), (756., 3), (448., 2), (393., 1), (352., 1), (108., 1)] {
+            assert_eq!(live_columns(width), cols, "{width}px");
+            let tile = live_tile_width(width, cols);
+            let total = tile * cols as f32 + LIVE_GAP_X * (cols.saturating_sub(1)) as f32;
+            assert!((total - width).abs() < 0.01, "{width}px tiles total {total}");
+        }
+        assert!((live_tile_width(808., 3) - 253.33).abs() < 0.01);
+    }
 }
