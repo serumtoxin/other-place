@@ -225,7 +225,7 @@ pub fn live_stream_card(
                 .child(
                     div()
                         .flex()
-                        .items_baseline()
+                        .items_center()
                         .gap_2()
                         .min_w_0()
                         .child(name)
@@ -233,6 +233,8 @@ pub fn live_stream_card(
                             div()
                                 .flex()
                                 .flex_none()
+                                .relative()
+                                .top(px(3.))
                                 .items_center()
                                 .gap(px(5.))
                                 .child(div().size(px(5.)).rounded_full().bg(theme::live()))
