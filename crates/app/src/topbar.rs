@@ -33,6 +33,7 @@ pub struct TopBar {
     pub can_go_back: bool,
     pub active: ActivePage,
     pub watching: bool,
+    menu_open: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -44,7 +45,10 @@ impl TopBar {
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.observe(&app_state, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-            cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |this: &mut TopBar, _, cx| {
+                this.menu_open = false;
+                cx.notify();
+            }),
         ];
         Self {
             search,
@@ -59,6 +63,7 @@ impl TopBar {
             can_go_back: false,
             active: ActivePage::Browse,
             watching: false,
+            menu_open: false,
             _subs: subs,
         }
     }
@@ -264,6 +269,74 @@ impl TopBar {
         self.masthead(chrome, fit, window, focused, me, results, cx)
     }
 
+    fn pages_menu(&self, active: ActivePage, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mut pages: Vec<(&'static str, &'static str, bool, NavRequest)> = vec![
+            ("grid", "browse", active == ActivePage::Browse, NavRequest::Browse),
+            ("heart", "following", active == ActivePage::Following, NavRequest::Following),
+            ("tv", "tv", active == ActivePage::Tv, NavRequest::Tv),
+            ("history", "history", active == ActivePage::History, NavRequest::History),
+        ];
+        if self.watching {
+            pages.push(("play", "watching", active == ActivePage::Watch, NavRequest::ResumeWatch));
+        }
+        pages.push(("settings", "settings", false, NavRequest::Settings));
+        let menu = self.menu_open.then(|| {
+            gpui::deferred(
+                widgets::popover_surface("topbar-pages-menu")
+                    .absolute()
+                    .top(px(52.))
+                    .left(px(-4.))
+                    .min_w(px(180.))
+                    .p(px(theme::spacing::POPOVER_MENU_PAD))
+                    .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                        if this.menu_open {
+                            crate::clicks::dismissed("topbar-pages");
+                            this.menu_open = false;
+                            cx.notify();
+                        }
+                    }))
+                    .children(pages.into_iter().enumerate().map(|(i, (icon_name, label, on, req))| {
+                        let req = req.clone();
+                        widgets::menu_item(("topbar-page", i), icon_name, label, cx.listener(move |this, _, _, cx| {
+                            this.menu_open = false;
+                            cx.notify();
+                            nav::navigate(cx, req.clone());
+                        }))
+                        .when(on, |d| d.text_color(theme::accent_ink()).font_weight(FontWeight::BOLD))
+                    })),
+            )
+            .with_priority(theme::z::MENU)
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .items_center()
+            .child(
+                widgets::mono(12.5)
+                    .id("nav-pages")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .text_color(if self.menu_open { theme::text() } else { theme::text_muted() })
+                    .hover(|s| s.text_color(theme::text()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child("pages")
+                    .child(widgets::icon("chevron-down").size(px(10.)).text_color(if self.menu_open { theme::text() } else { theme::text_muted() }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !crate::clicks::just_dismissed("topbar-pages") {
+                            this.menu_open = !this.menu_open;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .children(menu)
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn masthead(
         &self,
@@ -334,7 +407,9 @@ impl TopBar {
                     }),
             )
             .when(!searching, |d| {
-                d.child(
+                d.child(if fit.nav_menu {
+                    self.pages_menu(a, cx)
+                } else {
                     div()
                         .id("topbar-nav")
                         .flex()
@@ -348,8 +423,9 @@ impl TopBar {
                         .child(link("nav-tv", "tv", a == ActivePage::Tv, NavRequest::Tv))
                         .child(link("nav-history", "history", a == ActivePage::History, NavRequest::History))
                         .when(self.watching, |d| d.child(link("nav-watching", "watching", a == ActivePage::Watch, NavRequest::ResumeWatch)))
-                        .child(link("nav-settings", "settings", false, NavRequest::Settings)),
-                )
+                        .child(link("nav-settings", "settings", false, NavRequest::Settings))
+                        .into_any_element()
+                })
                 .child(
                     widgets::mono(12.5)
                         .id("back")
@@ -476,6 +552,7 @@ struct Fit {
     search: Option<f32>,
     account_name: bool,
     chat_label: bool,
+    nav_menu: bool,
 }
 
 const fn tier(
@@ -488,8 +565,19 @@ const fn tier(
     chat_label: bool,
 ) -> Fit {
     let _ = gap;
-    Fit { gap, nav_gap, wordmark, back_label, search, account_name, chat_label }
+    Fit { gap, nav_gap, wordmark, back_label, search, account_name, chat_label, nav_menu: false }
 }
+
+const NARROW_MENU: Fit = Fit {
+    gap: 8.,
+    nav_gap: 6.,
+    wordmark: false,
+    back_label: false,
+    search: None,
+    account_name: false,
+    chat_label: false,
+    nav_menu: true,
+};
 
 const FITS: [Fit; 9] = [
     tier(24., 20., true, true, Some(240.), true, true),
@@ -505,14 +593,18 @@ const FITS: [Fit; 9] = [
 
 impl Fit {
     fn pick(width: f32, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> Fit {
-        FITS.into_iter().find(|f| f.width(left, mark, right, account, watching) + 12. <= width).unwrap_or(FITS[FITS.len() - 1])
+        FITS.into_iter().find(|f| f.width(left, mark, right, account, watching) + 16. <= width).unwrap_or(NARROW_MENU)
     }
 
     fn width(&self, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> f32 {
         const MONO_12_5: f32 = 7.5;
         const MONO_14: f32 = MONO_12_5 * 14. / 12.5;
-        let nav = 32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. };
-        let mark_w = if self.chat_label { mark } else { mark.min(28.) };
+        let nav = if self.nav_menu {
+            5. * MONO_12_5 + 4. + 10.
+        } else {
+            32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. }
+        };
+        let mark_w = if self.chat_label { mark } else { f32::from(crate::app_icon::size(28., 28.).width) };
         let widths = [
             Some(mark_w + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
             Some(nav),
@@ -529,7 +621,7 @@ impl Fit {
         let items = widths.iter().flatten();
         let count = items.clone().count() as f32;
         let end = if right > 0. { 0. } else if self.chat_label { 20. } else { 12. };
-        left + items.sum::<f32>() + self.gap * (count - 1.) + end
+        left + items.sum::<f32>() + self.gap * count + end
     }
 }
 
@@ -805,7 +897,7 @@ mod tests {
 
     fn tier_of(width: f32, right: f32, account: Option<usize>, watching: bool) -> usize {
         let fit = Fit::pick(width, 3., 42., right, account, watching);
-        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label).unwrap()
+        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label && f.nav_menu == fit.nav_menu).unwrap_or(FITS.len())
     }
 
     #[test]
@@ -820,6 +912,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn narrow_widths_swap_the_page_links_for_a_menu() {
+        for (right, account, watching) in [(0., None, false), (0., Some(10), true), (138., None, false), (104., Some(10), true)] {
+            let fit = Fit::pick(440., 3.2, 41.56, right, account, watching);
+            assert!(fit.nav_menu, "440px with right={right} should use the pages menu");
+            let estimate = fit.width(3.2, 41.56, right, account, watching);
+            assert!(estimate + 16. <= 440., "pages menu estimate {estimate} should fit 440px");
+        }
+        assert!(!Fit::pick(900., 88., 51.94, 0., None, false).nav_menu);
     }
 
     #[test]

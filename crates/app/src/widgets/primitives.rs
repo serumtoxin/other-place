@@ -90,7 +90,7 @@ pub fn chip(text: impl Into<SharedString>) -> Div {
 }
 
 pub fn link_chip(text: impl Into<SharedString>) -> Div {
-    chip(text).text_color(theme::readable_on(theme::accent_hover(), theme::surface(), 4.5))
+    chip(text).text_color(theme::link())
 }
 
 fn avatar_inner(url: SharedString, size: Pixels) -> Div {

@@ -288,7 +288,7 @@ impl Render for SettingsPage {
                 .gap_2()
                 .pt_4()
                 .child(div().px_4().pr_12().child(widgets::display_text("Settings", 16.).text_color(theme::text())))
-                .child(div().id("settings-tabs").flex().gap_1().px_3().pb_2().overflow_x_scroll().children(nav_items))
+                .child(div().id("settings-tabs").flex().flex_wrap().gap_1().px_3().pb_2().children(nav_items))
                 .into_any_element()
         };
 

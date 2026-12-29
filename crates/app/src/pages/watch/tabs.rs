@@ -1102,8 +1102,13 @@ impl WatchPage {
                     }),
                 )
                 .when_some(hint, |d, h| {
+                    let hint_color = if hovered {
+                        if theme::is_light() { theme::text_muted() } else { theme::on_accent() }
+                    } else {
+                        theme::text_dim()
+                    };
                     d.child(div().flex_1())
-                        .child(widgets::mono(12.).text_color(if hovered { theme::on_accent() } else { theme::text_dim() }).child(h))
+                        .child(widgets::mono(12.).text_color(hint_color).child(h))
                 })
             }));
         Some(
