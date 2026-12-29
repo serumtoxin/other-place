@@ -56,7 +56,7 @@ libc = "0.2"
 
 # Toast notifications (src/notify/toast.rs).
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
+windows = { version = "0.61", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
