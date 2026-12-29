@@ -40,7 +40,27 @@ pub fn commit_layer() -> impl IntoElement {
                 if changed {
                     window.refresh();
                 }
-            })
+            });
+            window.on_mouse_event(|_: &gpui::ScrollEvent, phase, window, _| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                SEEN.with_borrow_mut(Option::take);
+                let changed = HOVERED.with_borrow_mut(|h| h.take().is_some());
+                if changed {
+                    window.refresh();
+                }
+            });
+            window.on_mouse_event(|_: &gpui::MouseExitEvent, phase, window, _| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                SEEN.with_borrow_mut(Option::take);
+                let changed = HOVERED.with_borrow_mut(|h| h.take().is_some());
+                if changed {
+                    window.refresh();
+                }
+            });
         },
     )
     .absolute()

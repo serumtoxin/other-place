@@ -1,8 +1,10 @@
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnimationExt, AnyElement, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, ScrollHandle, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, div,
+    point, prelude::*, px,
 };
 
+use crate::images::PictureColors;
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::theme;
@@ -12,6 +14,8 @@ pub const CARD_W: f32 = 300.;
 pub const LIVE_GAP_X: f32 = 24.;
 pub const LIVE_GAP_Y: f32 = 28.;
 pub const LIVE_WASH: f32 = 8.;
+const SWELL_GROW: f32 = 5.;
+const SWELL_SPRING: SpringConfig = SpringConfig::new(880., 59., 1.);
 
 static PAGE_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -87,21 +91,137 @@ fn corner_label(text: String) -> gpui::Div {
     widgets::media_label(text)
 }
 
-pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, uptime: String) -> gpui::Stateful<gpui::Div> {
+fn card_hover_id(prefix: &'static str, id: &ElementId) -> ElementId {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    id.hash(&mut h);
+    ElementId::NamedInteger(prefix.into(), h.finish())
+}
+
+fn mix_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    Hsla {
+        h: a.h + (b.h - a.h) * t,
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+fn swell_grow(progress: f32, reduce_motion: bool) -> f32 {
+    if reduce_motion { 0.0 } else { SWELL_GROW * progress.clamp(0.0, 1.0) }
+}
+
+fn glow_shadows(colors: Option<PictureColors>, progress: f32) -> Vec<BoxShadow> {
+    if progress <= 0.0 {
+        return Vec::new();
+    }
+    let neutral = colors.is_none();
+    let (primary, secondary) = match colors {
+        Some(c) => (c.primary, c.secondary),
+        None => {
+            let ink = theme::text_muted();
+            (ink, ink)
+        }
+    };
+    let (a1, a2) = match (theme::is_light(), neutral) {
+        (true, false) => (0.42, 0.20),
+        (true, true) => (0.26, 0.12),
+        (false, false) => (0.48, 0.24),
+        (false, true) => (0.32, 0.15),
+    };
+    let p = progress.clamp(0.0, 1.0);
+    vec![
+        BoxShadow {
+            color: primary.opacity(a1 * p),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(4. + 3. * p),
+            spread_radius: px(0.5 * p),
+            inset: false,
+        },
+        BoxShadow {
+            color: secondary.opacity(a2 * p),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(8. + 8. * p),
+            spread_radius: px(-1.5 + 1.5 * p),
+            inset: false,
+        },
+    ]
+}
+
+fn swell_thumb(
+    hovered: bool,
+    reduce_motion: bool,
+    w: f32,
+    h: f32,
+    url: String,
+    border: Hsla,
+    hover_border: Hsla,
+) -> impl IntoElement {
+    let colors = crate::images::picture_colors(&url);
+    let target: f32 = if hovered { 1.0 } else { 0.0 };
+    let radius = theme::radius_md();
+    let bw = theme::border_w();
+    let empty = url.is_empty();
+    let animation = SpringAnimation::new(SWELL_SPRING).to(target).with_epsilon(0.003);
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .flex_none()
+        .with_spring("swell", animation, move |frame, value| {
+            let p = value.clamp(0.0, 1.0);
+            let grow = swell_grow(value, reduce_motion);
+            let inset = -(grow * 0.5);
+            let r = radius + px(grow * 0.5);
+            let edge = mix_color(border, hover_border, p);
+            let mut glow = div()
+                .absolute()
+                .left(px(inset))
+                .top(px(inset))
+                .right(px(inset))
+                .bottom(px(inset))
+                .rounded(r);
+            if p > 0.0 {
+                glow = glow.shadow(glow_shadows(colors, p));
+            }
+            let thumb = div()
+                .absolute()
+                .left(px(inset))
+                .top(px(inset))
+                .right(px(inset))
+                .bottom(px(inset))
+                .rounded(r)
+                .overflow_hidden()
+                .bg(theme::well())
+                .border(theme::border_px())
+                .border_color(edge)
+                .when(!empty, |d| d.child(widgets::framed_img(url.clone(), r, bw)));
+            frame.child(glow).child(thumb)
+        })
+}
+
+pub fn stream_card(
+    id: impl Into<ElementId>,
+    info: WatchInfo,
+    viewers: u64,
+    uptime: String,
+    reduce_motion: bool,
+) -> gpui::Stateful<gpui::Div> {
     let id: ElementId = id.into();
+    let hover_id = card_hover_id("swell-card", &id);
+    let hovered = crate::hover::is(&hover_id);
     let card_w = fit_column(CARD_W);
     let watch = info.clone();
     let profile = info.channel_login.clone();
     let meta = if uptime.is_empty() { format!("{} watching", widgets::format_count(viewers)) } else { format!("{} watching · {uptime}", widgets::format_count(viewers)) };
-    div()
+    let card = div()
         .id(id)
         .w(px(card_w))
         .flex()
         .flex_col()
         .gap_2()
         .cursor_pointer()
-        .group("stream-card")
-        .child(thumb_frame(info.thumbnail.clone(), card_w, card_w * 9. / 16., "stream-card"))
+        .child(swell_thumb(hovered, reduce_motion, card_w, card_w * 9. / 16., info.thumbnail.clone(), theme::border(), theme::text()))
         .child(
             div()
                 .flex()
@@ -127,7 +247,8 @@ pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, upti
         .child(widgets::fit_text("title", info.title.clone(), 1).font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_muted()))
         .child(widgets::mono(10.5).text_color(theme::text_dim()).child(meta))
         .map(|d| nav::middle_click_new_tab(d, watch.clone()))
-        .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
+        .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())));
+    crate::hover::track(card, hover_id)
 }
 
 pub fn live_stream_card(
@@ -137,34 +258,15 @@ pub fn live_stream_card(
     width: f32,
     focus: Option<gpui::FocusHandle>,
     focused: bool,
+    reduce_motion: bool,
 ) -> gpui::Stateful<Div> {
+    let card_id: ElementId = ("browse-live", ix).into();
+    let hover_id = card_hover_id("swell-card", &card_id);
+    let hovered = crate::hover::is(&hover_id);
     let watch = info.clone();
     let profile = info.channel_login.clone();
-    let radius = theme::radius_md();
     let thumb_h = width * 9. / 16.;
-    let wash = div()
-        .absolute()
-        .top(px(-LIVE_WASH))
-        .left(px(-LIVE_WASH))
-        .right(px(-LIVE_WASH))
-        .bottom(px(-LIVE_WASH))
-        .rounded(px(12.))
-        .border(px(2.))
-        .border_color(if focused { theme::accent() } else { gpui::transparent_black() })
-        .bg(if focused { theme::accent_soft() } else { gpui::transparent_black() })
-        .when(!focused, |d| d.group_hover("live-tile", |s| s.bg(theme::hover())));
-    let thumb = div()
-        .relative()
-        .w(px(width))
-        .h(px(thumb_h))
-        .flex_none()
-        .rounded(radius)
-        .overflow_hidden()
-        .bg(theme::well())
-        .border(theme::border_px())
-        .border_color(if focused { theme::accent() } else { theme::border() })
-        .when(!focused, |d| d.group_hover("live-tile", |s| s.border_color(theme::text())))
-        .when(!info.thumbnail.is_empty(), |d| d.child(widgets::framed_img(info.thumbnail.clone(), radius, theme::border_w())));
+    let (border, hover_border) = if focused { (theme::accent(), theme::accent()) } else { (theme::border(), theme::text()) };
     let name = div()
         .id("name")
         .flex_1()
@@ -202,20 +304,30 @@ pub fn live_stream_card(
             })
             .into_any_element()
     };
-    div()
-        .id(("browse-live", ix))
+    let card = div()
+        .id(card_id)
         .relative()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(width))
         .cursor_pointer()
-        .group("live-tile")
         .when_some(focus, |d, f| d.track_focus(&f))
         .map(|d| nav::middle_click_new_tab(d, info.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
-        .child(wash)
-        .child(thumb)
+        .when(focused, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-LIVE_WASH))
+                    .left(px(-LIVE_WASH))
+                    .right(px(-LIVE_WASH))
+                    .bottom(px(-LIVE_WASH))
+                    .rounded(px(12.))
+                    .bg(theme::accent_soft()),
+            )
+        })
+        .child(swell_thumb(hovered, reduce_motion, width, thumb_h, info.thumbnail.clone(), border, hover_border))
         .child(
             div()
                 .flex()
@@ -250,6 +362,20 @@ pub fn live_stream_card(
                 )
                 .child(category),
         )
+        .when(focused, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-LIVE_WASH))
+                    .left(px(-LIVE_WASH))
+                    .right(px(-LIVE_WASH))
+                    .bottom(px(-LIVE_WASH))
+                    .rounded(px(12.))
+                    .border(px(2.))
+                    .border_color(theme::accent()),
+            )
+        });
+    crate::hover::track(card, hover_id)
 }
 
 pub fn page_scrolled(id: &'static str, scroll: &ScrollHandle, children: impl IntoIterator<Item = AnyElement>) -> Div {
@@ -494,6 +620,17 @@ fn short_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_motion_shows_the_glow_without_growing_the_picture() {
+        assert_eq!(swell_grow(1.0, true), 0.0);
+        assert!((swell_grow(1.0, false) - 5.0).abs() < 1e-6);
+        assert_eq!(swell_grow(0.0, false), 0.0);
+        assert!(glow_shadows(None, 0.0).is_empty());
+        let glow = glow_shadows(None, 1.0);
+        assert_eq!(glow.len(), 2);
+        assert!(glow.iter().all(|s| s.color.a > 0.0 && !s.inset));
+    }
 
     #[test]
     fn live_grid_columns_follow_the_page_width() {

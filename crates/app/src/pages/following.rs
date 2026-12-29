@@ -145,7 +145,7 @@ impl FollowingPage {
                     .relative()
                     .p_1()
                     .rounded(theme::radius_sm())
-                    .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at)))
+                    .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at), cx.reduce_motion()))
                     .child(div().absolute().top_3().right_3().flex().gap_1().child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx).rounded_full().bg(theme::overlay())).child(star)),
                 Some(menu_info),
             )

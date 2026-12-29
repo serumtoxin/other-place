@@ -45,12 +45,13 @@ fn stream_grid(
     id: &'static str,
     streams: &[StreamCard],
     on_menu: impl Fn(StreamerMenu, &mut gpui::App) + 'static,
+    reduce_motion: bool,
 ) -> impl IntoElement {
     let on_menu: MenuCallback = std::rc::Rc::new(on_menu);
-    div().id(id).flex().flex_wrap().gap_5().children(streams.iter().enumerate().map(|(i, s)| {
+    div().id(id).flex().flex_wrap().gap_5().children(streams.iter().enumerate().map(move |(i, s)| {
         let card_s = s.clone();
         let on_menu = on_menu.clone();
-        stream_card(("stream", i), watch_info(s), s.viewers, widgets::uptime(&s.started_at)).on_mouse_down(
+        stream_card(("stream", i), watch_info(s), s.viewers, widgets::uptime(&s.started_at), reduce_motion).on_mouse_down(
             MouseButton::Right,
             move |ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -389,8 +390,9 @@ impl BrowsePage {
                 let focused = focus.as_ref().is_some_and(|f| f.is_focused(window) && window.last_input_was_keyboard());
                 let card_s = s.clone();
                 let page = page.clone();
+                let reduce_motion = cx.reduce_motion();
                 row = row.child(
-                    cards::live_stream_card(ix, watch_info(s), s.viewers, tile_w, focus, focused).on_mouse_down(
+                    cards::live_stream_card(ix, watch_info(s), s.viewers, tile_w, focus, focused, reduce_motion).on_mouse_down(
                         MouseButton::Right,
                         move |ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
@@ -591,12 +593,13 @@ impl Render for CategoryPage {
             body.child(widgets::empty_state("No live streams in this category."))
         } else {
             let page = cx.entity();
+            let reduce_motion = cx.reduce_motion();
             body.child(stream_grid("category-grid", &self.streams, move |m, cx| {
                 page.update(cx, |p, cx| {
                     p.menu = Some(m);
                     cx.notify();
                 });
-            }))
+            }, reduce_motion))
         };
         let page = cx.entity();
         let menu = self.menu.clone().map(|m| {

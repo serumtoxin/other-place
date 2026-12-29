@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use futures::AsyncReadExt;
 use gpui::{
-    App, AppContext, AsyncApp, Asset, Context, Entity, EntityId, ImageCache, ImageCacheError, ImgResourceLoader,
+    App, AppContext, AsyncApp, Asset, Context, Entity, EntityId, Hsla, ImageCache, ImageCacheError, ImgResourceLoader,
     IntoElement, RenderImage, Resource, SharedString, SharedUri, Styled, Task, WeakEntity, Window, canvas,
 };
 use image::{AnimationDecoder, Frame, ImageFormat};
@@ -25,7 +25,19 @@ fn is_live_preview(url: &str) -> bool {
     url.contains("/previews-ttv/live_user_")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureColors {
+    pub primary: Hsla,
+    pub secondary: Hsla,
+}
+
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
+
+struct Fetched {
+    result: Loaded,
+    colors: Option<PictureColors>,
+    raw: Option<Arc<[u8]>>,
+}
 
 enum State {
     Loading,
@@ -62,13 +74,159 @@ pub struct ImageStore {
 
 thread_local! {
     static STORE: RefCell<Option<Entity<ImageStore>>> = const { RefCell::new(None) };
+    static COLORS: RefCell<HashMap<u64, PictureColors>> = RefCell::new(HashMap::new());
 }
 
 fn store() -> Option<Entity<ImageStore>> {
     STORE.with_borrow(|s| s.clone())
 }
 
+fn resource_key(resource: &Resource) -> u64 {
+    let mut h = DefaultHasher::new();
+    resource.hash(&mut h);
+    h.finish()
+}
+
+pub fn picture_colors(url: &str) -> Option<PictureColors> {
+    if url.is_empty() {
+        return None;
+    }
+    let key = resource_key(&Resource::Uri(url.into()));
+    COLORS.with_borrow(|colors| colors.get(&key).copied())
+}
+
+fn set_colors(key: u64, colors: Option<PictureColors>) {
+    COLORS.with_borrow_mut(|map| match colors {
+        Some(colors) => {
+            map.insert(key, colors);
+        }
+        None => {
+            map.remove(&key);
+        }
+    });
+}
+
+fn picture_colors_for(image: &RenderImage) -> Option<PictureColors> {
+    let size = image.size(0);
+    let (w, h) = (size.width.0.max(0) as usize, size.height.0.max(0) as usize);
+    picture_colors_from_bgra(image.as_bytes(0)?, w, h)
+}
+
+fn rgb_hue(r: f32, g: f32, b: f32, max: f32, d: f32) -> f32 {
+    if d <= 0.0 {
+        return 0.0;
+    }
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0).rem_euclid(1.0)
+}
+
+fn glow_color(r: f32, g: f32, b: f32, shift: f32) -> Hsla {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let l = (max + min) * 0.5;
+    let s = if d <= 0.0 {
+        0.0
+    } else {
+        let denom = 1.0 - (2.0 * l - 1.0).abs();
+        if denom <= 1e-4 { 0.0 } else { d / denom }
+    };
+    let h = (rgb_hue(r, g, b, max, d) + shift).rem_euclid(1.0);
+    let s = (s * 1.1 + 0.12).clamp(0.5, 0.86);
+    let l = (l * 0.5 + 0.28 + shift.abs() * 0.2).clamp(0.48, 0.64);
+    Hsla { h, s, l, a: 1.0 }
+}
+
+fn picture_colors_from_bgra(bytes: &[u8], width: usize, height: usize) -> Option<PictureColors> {
+    const BINS: usize = 24;
+    if width == 0 || height == 0 || bytes.len() < width.saturating_mul(height).saturating_mul(4) {
+        return None;
+    }
+    let step = ((width as f32 * height as f32 / 4096.0).sqrt().ceil() as usize).max(1);
+    let mut weights = [0f32; BINS];
+    let mut sums = [[0f32; 3]; BINS];
+    let mut sampled = 0usize;
+    let mut y = step / 2;
+    while y < height {
+        let mut x = step / 2;
+        while x < width {
+            let i = (y * width + x) * 4;
+            let (b, g, r, a) = (
+                bytes[i] as f32 / 255.0,
+                bytes[i + 1] as f32 / 255.0,
+                bytes[i + 2] as f32 / 255.0,
+                bytes[i + 3] as f32 / 255.0,
+            );
+            sampled += 1;
+            if a >= 0.5 {
+                let max = r.max(g).max(b);
+                let min = r.min(g).min(b);
+                let d = max - min;
+                if max >= 0.12 && d >= 0.03 {
+                    let s = d / max;
+                    let hue = rgb_hue(r, g, b, max, d);
+                    let bin = ((hue * BINS as f32).floor() as usize).min(BINS - 1);
+                    let w = s * s * (0.25 + 0.75 * max);
+                    weights[bin] += w;
+                    sums[bin][0] += r * w;
+                    sums[bin][1] += g * w;
+                    sums[bin][2] += b * w;
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if sampled == 0 {
+        return None;
+    }
+    let total: f32 = weights.iter().sum();
+    if total < sampled as f32 * 0.01 {
+        return None;
+    }
+    let mut primary_bin = 0;
+    for i in 1..BINS {
+        if weights[i] > weights[primary_bin] {
+            primary_bin = i;
+        }
+    }
+    if weights[primary_bin] <= 0.0 {
+        return None;
+    }
+    let avg = |bin: usize| {
+        let w = weights[bin];
+        (sums[bin][0] / w, sums[bin][1] / w, sums[bin][2] / w)
+    };
+    let (r, g, b) = avg(primary_bin);
+    let primary = glow_color(r, g, b, 0.0);
+    let mut secondary_bin = None;
+    let mut best = 0.0;
+    for i in 0..BINS {
+        let diff = (i as isize - primary_bin as isize).unsigned_abs() % BINS;
+        let dist = diff.min(BINS - diff);
+        if dist >= 3 && weights[i] > best {
+            best = weights[i];
+            secondary_bin = Some(i);
+        }
+    }
+    let secondary = match secondary_bin {
+        Some(bin) if best >= weights[primary_bin] * 0.18 => {
+            let (r, g, b) = avg(bin);
+            glow_color(r, g, b, 0.0)
+        }
+        _ => glow_color(r, g, b, 0.035),
+    };
+    Some(PictureColors { primary, secondary })
+}
+
 pub fn init(cx: &mut App) {
+    COLORS.with_borrow_mut(|colors| colors.clear());
     let store = cx.new(|_| ImageStore {
         items: HashMap::new(),
         decoded: 0,
@@ -123,6 +281,7 @@ pub fn set_background(background: bool, cx: &mut App) {
 
 pub fn stop() {
     STORE.with_borrow_mut(|s| s.take());
+    COLORS.with_borrow_mut(|colors| colors.clear());
 }
 
 pub fn img(source: impl Into<SharedString>) -> gpui::Img {
@@ -180,25 +339,26 @@ impl ImageStore {
             let task = fetch(resource, None, cx);
             let store = store.clone();
             cx.spawn(async move |cx| {
-                let (result, _) = task.await;
-                store.update(cx, |s, cx| s.finish_refresh(key, epoch, result, cx));
+                let fetched = task.await;
+                store.update(cx, |s, cx| s.finish_refresh(key, epoch, fetched, cx));
             })
             .detach();
         }
     }
 
-    fn finish_refresh(&mut self, key: u64, epoch: u64, result: Loaded, cx: &mut Context<Self>) {
+    fn finish_refresh(&mut self, key: u64, epoch: u64, fetched: Fetched, cx: &mut Context<Self>) {
         self.in_flight_refreshes = self.in_flight_refreshes.saturating_sub(1);
         if let Some(item) = self.items.get_mut(&key) {
             item.refreshing = false;
             item.fetched = Instant::now();
             item.epoch = epoch;
-            match result {
+            match fetched.result {
                 Ok(new_image) => {
                     let bytes = decoded_size(&new_image);
                     let old = std::mem::replace(&mut item.state, State::Ready(Ok(new_image)));
                     self.decoded = self.decoded.saturating_sub(item.bytes) + bytes;
                     item.bytes = bytes;
+                    set_colors(key, fetched.colors);
                     if let State::Ready(Ok(old_image)) = old {
                         cx.drop_image(old_image, None);
                     }
@@ -254,6 +414,7 @@ impl ImageStore {
             }
             let Some(item) = self.items.remove(&key) else { continue };
             self.decoded -= item.bytes;
+            set_colors(key, None);
             if let State::Ready(Ok(image)) = item.state {
                 cx.drop_image(image, None);
             }
@@ -261,14 +422,16 @@ impl ImageStore {
         self.limit = if self.decoded > DECODED_BUDGET { self.decoded + DECODED_BUDGET / 4 } else { DECODED_BUDGET };
     }
 
-    fn finish(&mut self, key: u64, result: Loaded, raw: Option<Arc<[u8]>>, cx: &mut Context<Self>) {
+    fn finish(&mut self, key: u64, fetched: Fetched, cx: &mut Context<Self>) {
         let Some(item) = self.items.get_mut(&key) else { return };
+        let Fetched { result, colors, raw } = fetched;
         let bytes = result.as_ref().map_or(0, |img| decoded_size(img));
         item.bytes = bytes;
         item.fetched = Instant::now();
         item.epoch = self.live_epoch;
         item.state = State::Ready(result);
         self.decoded += bytes;
+        set_colors(key, colors);
         let app: &mut App = cx;
         for view in std::mem::take(&mut item.waiting) {
             app.notify(view);
@@ -306,11 +469,7 @@ impl ImageStore {
 
 impl ImageCache for ImageStore {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
-        let key = {
-            let mut h = DefaultHasher::new();
-            resource.hash(&mut h);
-            h.finish()
-        };
+        let key = resource_key(resource);
         let stamp = self.stamp;
         let live_epoch = self.live_epoch;
         let background = self.background;
@@ -365,8 +524,8 @@ impl ImageCache for ImageStore {
         );
         let store = store()?;
         cx.spawn(async move |cx| {
-            let (result, raw) = task.await;
-            store.update(cx, |s, cx| s.finish(key, result, raw, cx));
+            let fetched = task.await;
+            store.update(cx, |s, cx| s.finish(key, fetched, cx));
         })
         .detach();
         None
@@ -382,10 +541,14 @@ fn decoded_size(image: &RenderImage) -> usize {
         .sum()
 }
 
-fn fetch(resource: Resource, raw: Option<Arc<[u8]>>, cx: &mut App) -> Task<(Loaded, Option<Arc<[u8]>>)> {
+fn fetch(resource: Resource, raw: Option<Arc<[u8]>>, cx: &mut App) -> Task<Fetched> {
     let Resource::Uri(uri) = resource.clone() else {
         let load = <ImgResourceLoader as Asset>::load(resource, cx);
-        return cx.background_executor().spawn(async move { (load.await, None) });
+        return cx.background_executor().spawn(async move {
+            let result = load.await;
+            let colors = result.as_ref().ok().and_then(|image| picture_colors_for(image));
+            Fetched { result, colors, raw: None }
+        });
     };
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
@@ -393,12 +556,13 @@ fn fetch(resource: Resource, raw: Option<Arc<[u8]>>, cx: &mut App) -> Task<(Load
             Some(b) => b,
             None => match download(client, &uri).await {
                 Ok(b) => b.into(),
-                Err(e) => return (Err(e), None),
+                Err(e) => return Fetched { result: Err(e), colors: None, raw: None },
             },
         };
-        let image = decode(&bytes).map(Arc::new).map_err(|e| ImageCacheError::Other(Arc::new(e)));
-        let keep = image.is_ok() && !crate::http::cacheable(&uri) && !is_live_preview(&uri);
-        (image, keep.then_some(bytes))
+        let result = decode(&bytes).map(Arc::new).map_err(|e| ImageCacheError::Other(Arc::new(e)));
+        let colors = result.as_ref().ok().and_then(|image| picture_colors_for(image));
+        let keep = result.is_ok() && !crate::http::cacheable(&uri) && !is_live_preview(&uri);
+        Fetched { result, colors, raw: keep.then_some(bytes) }
     })
 }
 
@@ -442,6 +606,66 @@ fn decode(bytes: &[u8]) -> anyhow::Result<RenderImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bgra(width: usize, height: usize, px: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                out.extend_from_slice(&px(x, y));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn picture_colors_keep_the_hues_of_a_colourful_picture() {
+        let bytes = bgra(32, 18, |x, _| if x < 16 { [0, 0, 230, 255] } else { [230, 30, 0, 255] });
+        let colors = picture_colors_from_bgra(&bytes, 32, 18).expect("colourful picture");
+        let near = |h: f32, want: f32| (h - want).abs().min(1.0 - (h - want).abs()) < 0.08;
+        let red_or_blue = |h: f32| near(h, 0.0) || near(h, 0.62);
+        assert!(red_or_blue(colors.primary.h), "primary hue {}", colors.primary.h);
+        assert!(red_or_blue(colors.secondary.h), "secondary hue {}", colors.secondary.h);
+        assert!((colors.primary.h - colors.secondary.h).abs() > 0.15);
+        assert!(colors.primary.s >= 0.45 && (0.45..=0.66).contains(&colors.primary.l));
+    }
+
+    #[test]
+    fn picture_colors_fall_back_to_none_for_greyscale_or_blank_pictures() {
+        let grey = bgra(24, 24, |x, y| {
+            let v = ((x + y) * 5).min(255) as u8;
+            [v, v, v, 255]
+        });
+        assert!(picture_colors_from_bgra(&grey, 24, 24).is_none());
+        let black = bgra(16, 16, |_, _| [0, 0, 0, 255]);
+        assert!(picture_colors_from_bgra(&black, 16, 16).is_none());
+        let clear = bgra(16, 16, |_, _| [200, 20, 20, 0]);
+        assert!(picture_colors_from_bgra(&clear, 16, 16).is_none());
+        assert!(picture_colors_from_bgra(&grey, 0, 24).is_none());
+    }
+
+    #[test]
+    fn picture_colors_ignore_one_stray_coloured_pixel_in_a_grey_picture() {
+        let mut bytes = bgra(64, 64, |_, _| [120, 120, 120, 255]);
+        bytes[0] = 0;
+        bytes[1] = 0;
+        bytes[2] = 255;
+        assert!(picture_colors_from_bgra(&bytes, 64, 64).is_none());
+    }
+
+    #[test]
+    fn picture_colors_are_looked_up_by_the_same_key_the_store_loads() {
+        let url = "https://static-cdn.jtvnw.net/previews-ttv/live_user_test-440x248.jpg";
+        let key = resource_key(&Resource::Uri(url.into()));
+        let colors = PictureColors {
+            primary: Hsla { h: 0.2, s: 0.6, l: 0.5, a: 1.0 },
+            secondary: Hsla { h: 0.7, s: 0.5, l: 0.55, a: 1.0 },
+        };
+        set_colors(key, Some(colors));
+        assert_eq!(picture_colors(url), Some(colors));
+        set_colors(key, None);
+        assert_eq!(picture_colors(url), None);
+        assert_eq!(picture_colors(""), None);
+    }
 
     #[test]
     fn recognizes_twitch_live_stream_previews_only() {
