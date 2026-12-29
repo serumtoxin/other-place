@@ -27,8 +27,14 @@ fn is_live_preview(url: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PictureColors {
-    pub primary: Hsla,
-    pub secondary: Hsla,
+    pub top: Option<Hsla>,
+    pub right: Option<Hsla>,
+    pub bottom: Option<Hsla>,
+    pub left: Option<Hsla>,
+    pub top_left: Option<Hsla>,
+    pub top_right: Option<Hsla>,
+    pub bottom_right: Option<Hsla>,
+    pub bottom_left: Option<Hsla>,
 }
 
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
@@ -143,15 +149,31 @@ fn glow_color(r: f32, g: f32, b: f32, shift: f32) -> Hsla {
     Hsla { h, s, l, a: 1.0 }
 }
 
+fn region_index(cell_x: usize, cell_y: usize) -> Option<usize> {
+    match (cell_x, cell_y) {
+        (1, 0) => Some(0),
+        (2, 0) => Some(1),
+        (2, 1) => Some(2),
+        (2, 2) => Some(3),
+        (1, 2) => Some(4),
+        (0, 2) => Some(5),
+        (0, 1) => Some(6),
+        (0, 0) => Some(7),
+        _ => None,
+    }
+}
+
+const REGIONS: usize = 8;
+const BINS: usize = 24;
+
 fn picture_colors_from_bgra(bytes: &[u8], width: usize, height: usize) -> Option<PictureColors> {
-    const BINS: usize = 24;
     if width == 0 || height == 0 || bytes.len() < width.saturating_mul(height).saturating_mul(4) {
         return None;
     }
-    let step = ((width as f32 * height as f32 / 4096.0).sqrt().ceil() as usize).max(1);
-    let mut weights = [0f32; BINS];
-    let mut sums = [[0f32; 3]; BINS];
-    let mut sampled = 0usize;
+    let step = ((width as f32 * height as f32 / 8192.0).sqrt().ceil() as usize).max(1);
+    let mut weights = [[0f32; BINS]; REGIONS];
+    let mut sums = [[[0f32; 3]; BINS]; REGIONS];
+    let mut counts = [0usize; REGIONS];
     let mut y = step / 2;
     while y < height {
         let mut x = step / 2;
@@ -163,66 +185,69 @@ fn picture_colors_from_bgra(bytes: &[u8], width: usize, height: usize) -> Option
                 bytes[i + 2] as f32 / 255.0,
                 bytes[i + 3] as f32 / 255.0,
             );
-            sampled += 1;
             if a >= 0.5 {
-                let max = r.max(g).max(b);
-                let min = r.min(g).min(b);
-                let d = max - min;
-                if max >= 0.12 && d >= 0.03 {
-                    let s = d / max;
-                    let hue = rgb_hue(r, g, b, max, d);
-                    let bin = ((hue * BINS as f32).floor() as usize).min(BINS - 1);
-                    let w = s * s * (0.25 + 0.75 * max);
-                    weights[bin] += w;
-                    sums[bin][0] += r * w;
-                    sums[bin][1] += g * w;
-                    sums[bin][2] += b * w;
+                let cell_x = (x * 3 / width).min(2);
+                let cell_y = (y * 3 / height).min(2);
+                if let Some(region) = region_index(cell_x, cell_y) {
+                    counts[region] += 1;
+                    let max = r.max(g).max(b);
+                    let min = r.min(g).min(b);
+                    let d = max - min;
+                    if max >= 0.12 && d >= 0.03 {
+                        let s = d / max;
+                        let hue = rgb_hue(r, g, b, max, d);
+                        let bin = ((hue * BINS as f32).floor() as usize).min(BINS - 1);
+                        let w = s * s * (0.25 + 0.75 * max);
+                        weights[region][bin] += w;
+                        sums[region][bin][0] += r * w;
+                        sums[region][bin][1] += g * w;
+                        sums[region][bin][2] += b * w;
+                    }
                 }
             }
             x += step;
         }
         y += step;
     }
-    if sampled == 0 {
-        return None;
-    }
-    let total: f32 = weights.iter().sum();
-    if total < sampled as f32 * 0.01 {
-        return None;
-    }
-    let mut primary_bin = 0;
-    for i in 1..BINS {
-        if weights[i] > weights[primary_bin] {
-            primary_bin = i;
+    let region_color = |region: usize| -> Option<Hsla> {
+        if counts[region] == 0 {
+            return None;
         }
-    }
-    if weights[primary_bin] <= 0.0 {
-        return None;
-    }
-    let avg = |bin: usize| {
-        let w = weights[bin];
-        (sums[bin][0] / w, sums[bin][1] / w, sums[bin][2] / w)
+        let total: f32 = weights[region].iter().sum();
+        if total < counts[region] as f32 * 0.01 {
+            return None;
+        }
+        let mut best = 0;
+        for i in 1..BINS {
+            if weights[region][i] > weights[region][best] {
+                best = i;
+            }
+        }
+        let w = weights[region][best];
+        if w <= 0.0 {
+            return None;
+        }
+        Some(glow_color(sums[region][best][0] / w, sums[region][best][1] / w, sums[region][best][2] / w, 0.0))
     };
-    let (r, g, b) = avg(primary_bin);
-    let primary = glow_color(r, g, b, 0.0);
-    let mut secondary_bin = None;
-    let mut best = 0.0;
-    for i in 0..BINS {
-        let diff = (i as isize - primary_bin as isize).unsigned_abs() % BINS;
-        let dist = diff.min(BINS - diff);
-        if dist >= 3 && weights[i] > best {
-            best = weights[i];
-            secondary_bin = Some(i);
-        }
-    }
-    let secondary = match secondary_bin {
-        Some(bin) if best >= weights[primary_bin] * 0.18 => {
-            let (r, g, b) = avg(bin);
-            glow_color(r, g, b, 0.0)
-        }
-        _ => glow_color(r, g, b, 0.035),
+    let colors = PictureColors {
+        top: region_color(0),
+        top_right: region_color(1),
+        right: region_color(2),
+        bottom_right: region_color(3),
+        bottom: region_color(4),
+        bottom_left: region_color(5),
+        left: region_color(6),
+        top_left: region_color(7),
     };
-    Some(PictureColors { primary, secondary })
+    let any = colors.top.is_some()
+        || colors.right.is_some()
+        || colors.bottom.is_some()
+        || colors.left.is_some()
+        || colors.top_left.is_some()
+        || colors.top_right.is_some()
+        || colors.bottom_right.is_some()
+        || colors.bottom_left.is_some();
+    any.then_some(colors)
 }
 
 pub fn init(cx: &mut App) {
@@ -618,15 +643,37 @@ mod tests {
     }
 
     #[test]
-    fn picture_colors_keep_the_hues_of_a_colourful_picture() {
-        let bytes = bgra(32, 18, |x, _| if x < 16 { [0, 0, 230, 255] } else { [230, 30, 0, 255] });
-        let colors = picture_colors_from_bgra(&bytes, 32, 18).expect("colourful picture");
+    fn picture_colors_keep_the_hues_of_each_region() {
+        let bytes = bgra(60, 54, |x, _| {
+            if x < 30 { [230, 20, 0, 255] } else { [0, 30, 230, 255] }
+        });
+        let colors = picture_colors_from_bgra(&bytes, 60, 54).expect("colourful picture");
         let near = |h: f32, want: f32| (h - want).abs().min(1.0 - (h - want).abs()) < 0.08;
-        let red_or_blue = |h: f32| near(h, 0.0) || near(h, 0.62);
-        assert!(red_or_blue(colors.primary.h), "primary hue {}", colors.primary.h);
-        assert!(red_or_blue(colors.secondary.h), "secondary hue {}", colors.secondary.h);
-        assert!((colors.primary.h - colors.secondary.h).abs() > 0.15);
-        assert!(colors.primary.s >= 0.45 && (0.45..=0.66).contains(&colors.primary.l));
+        let blue = 0.63;
+        for (name, color, want) in [
+            ("left", colors.left, blue),
+            ("top_left", colors.top_left, blue),
+            ("bottom_left", colors.bottom_left, blue),
+            ("right", colors.right, 0.0),
+            ("top_right", colors.top_right, 0.0),
+            ("bottom_right", colors.bottom_right, 0.0),
+        ] {
+            let c = color.unwrap_or_else(|| panic!("{name} region should have a colour"));
+            assert!(near(c.h, want), "{name} hue {} should be near {want}", c.h);
+            assert!(c.s >= 0.45 && (0.45..=0.66).contains(&c.l));
+        }
+    }
+
+    #[test]
+    fn grey_regions_stay_unset_when_another_part_is_colourful() {
+        let bytes = bgra(60, 54, |x, _| {
+            if x < 30 { [128, 128, 128, 255] } else { [0, 30, 230, 255] }
+        });
+        let colors = picture_colors_from_bgra(&bytes, 60, 54).expect("colourful picture");
+        assert!(colors.left.is_none());
+        assert!(colors.top_left.is_none());
+        assert!(colors.bottom_left.is_none());
+        assert!(colors.right.is_some());
     }
 
     #[test]
@@ -656,9 +703,16 @@ mod tests {
     fn picture_colors_are_looked_up_by_the_same_key_the_store_loads() {
         let url = "https://static-cdn.jtvnw.net/previews-ttv/live_user_test-440x248.jpg";
         let key = resource_key(&Resource::Uri(url.into()));
+        let both = Some(Hsla { h: 0.2, s: 0.6, l: 0.5, a: 1.0 });
         let colors = PictureColors {
-            primary: Hsla { h: 0.2, s: 0.6, l: 0.5, a: 1.0 },
-            secondary: Hsla { h: 0.7, s: 0.5, l: 0.55, a: 1.0 },
+            top: both,
+            right: both,
+            bottom: both,
+            left: both,
+            top_left: both,
+            top_right: both,
+            bottom_right: both,
+            bottom_left: both,
         };
         set_colors(key, Some(colors));
         assert_eq!(picture_colors(url), Some(colors));

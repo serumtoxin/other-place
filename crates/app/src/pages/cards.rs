@@ -16,6 +16,7 @@ pub const LIVE_GAP_Y: f32 = 28.;
 pub const LIVE_WASH: f32 = 8.;
 const SWELL_GROW: f32 = 5.;
 const SWELL_SPRING: SpringConfig = SpringConfig::new(880., 59., 1.);
+const GLOW_BLUR: f32 = 13.;
 
 static PAGE_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -98,54 +99,92 @@ fn card_hover_id(prefix: &'static str, id: &ElementId) -> ElementId {
     ElementId::NamedInteger(prefix.into(), h.finish())
 }
 
-fn mix_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    Hsla {
-        h: a.h + (b.h - a.h) * t,
-        s: a.s + (b.s - a.s) * t,
-        l: a.l + (b.l - a.l) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 fn swell_grow(progress: f32, reduce_motion: bool) -> f32 {
     if reduce_motion { 0.0 } else { SWELL_GROW * progress.clamp(0.0, 1.0) }
 }
 
-fn glow_shadows(colors: Option<PictureColors>, progress: f32) -> Vec<BoxShadow> {
+#[derive(Clone, Copy)]
+struct GlowTuning {
+    colored_alpha: f32,
+    warm_alpha: f32,
+    warm: Hsla,
+}
+
+fn glow_tuning() -> GlowTuning {
+    let gold = theme::marker();
+    match theme::scheme() {
+        theme::Scheme::Light => GlowTuning {
+            colored_alpha: 0.54,
+            warm_alpha: 0.48,
+            warm: Hsla { h: gold.h, s: gold.s.max(0.5), l: 0.64, a: 1.0 },
+        },
+        theme::Scheme::Dark => GlowTuning {
+            colored_alpha: 0.42,
+            warm_alpha: 0.38,
+            warm: Hsla { h: gold.h, s: gold.s.max(0.5), l: 0.61, a: 1.0 },
+        },
+        theme::Scheme::Oled => GlowTuning {
+            colored_alpha: 0.40,
+            warm_alpha: 0.34,
+            warm: Hsla { h: gold.h, s: gold.s.max(0.5), l: 0.60, a: 1.0 },
+        },
+    }
+}
+
+struct GlowSource {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    shadow: BoxShadow,
+}
+
+fn glow_sources(colors: Option<PictureColors>, progress: f32, w: f32, h: f32) -> Vec<GlowSource> {
     if progress <= 0.0 {
         return Vec::new();
     }
-    let neutral = colors.is_none();
-    let (primary, secondary) = match colors {
-        Some(c) => (c.primary, c.secondary),
-        None => {
-            let ink = theme::text_muted();
-            (ink, ink)
-        }
-    };
-    let (a1, a2) = match (theme::is_light(), neutral) {
-        (true, false) => (0.42, 0.20),
-        (true, true) => (0.26, 0.12),
-        (false, false) => (0.48, 0.24),
-        (false, true) => (0.32, 0.15),
-    };
     let p = progress.clamp(0.0, 1.0);
-    vec![
-        BoxShadow {
-            color: primary.opacity(a1 * p),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(4. + 3. * p),
-            spread_radius: px(0.5 * p),
-            inset: false,
-        },
-        BoxShadow {
-            color: secondary.opacity(a2 * p),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(8. + 8. * p),
-            spread_radius: px(-1.5 + 1.5 * p),
-            inset: false,
-        },
-    ]
+    let tuning = glow_tuning();
+    let blur = GLOW_BLUR * p;
+    let edge = 3.0;
+    let bar = 40.0;
+    let corner = 48.0;
+    let side_w = (w * 0.62).max(corner * 1.2);
+    let side_h = (h * 0.62).max(corner * 1.2);
+    let top = (w - side_w) / 2.;
+    let side_top = (h - side_h) / 2.;
+    let regions = [
+        (colors.and_then(|c| c.top), top, edge, side_w, bar),
+        (colors.and_then(|c| c.top_right), w - edge - corner, edge, corner, corner),
+        (colors.and_then(|c| c.right), w - edge - bar, side_top, bar, side_h),
+        (colors.and_then(|c| c.bottom_right), w - edge - corner, h - edge - corner, corner, corner),
+        (colors.and_then(|c| c.bottom), top, h - edge - bar, side_w, bar),
+        (colors.and_then(|c| c.bottom_left), edge, h - edge - corner, corner, corner),
+        (colors.and_then(|c| c.left), edge, side_top, bar, side_h),
+        (colors.and_then(|c| c.top_left), edge, edge, corner, corner),
+    ];
+    regions
+        .into_iter()
+        .map(|(color, left, top, width, height)| {
+            let (color, alpha) = match color {
+                Some(color) => (color, tuning.colored_alpha),
+                None => (tuning.warm, tuning.warm_alpha),
+            };
+            GlowSource {
+                left,
+                top,
+                width,
+                height,
+                shadow: BoxShadow {
+                    color: color.opacity(alpha * p),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(blur),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+            }
+        })
+        .collect()
 }
 
 fn swell_thumb(
@@ -155,7 +194,6 @@ fn swell_thumb(
     h: f32,
     url: String,
     border: Hsla,
-    hover_border: Hsla,
 ) -> impl IntoElement {
     let colors = crate::images::picture_colors(&url);
     let target: f32 = if hovered { 1.0 } else { 0.0 };
@@ -173,16 +211,18 @@ fn swell_thumb(
             let grow = swell_grow(value, reduce_motion);
             let inset = -(grow * 0.5);
             let r = radius + px(grow * 0.5);
-            let edge = mix_color(border, hover_border, p);
-            let mut glow = div()
-                .absolute()
-                .left(px(inset))
-                .top(px(inset))
-                .right(px(inset))
-                .bottom(px(inset))
-                .rounded(r);
-            if p > 0.0 {
-                glow = glow.shadow(glow_shadows(colors, p));
+            let mut glow = div().absolute().left(px(inset)).top(px(inset)).right(px(inset)).bottom(px(inset));
+            for source in glow_sources(colors, p, w + grow, h + grow) {
+                glow = glow.child(
+                    div()
+                        .absolute()
+                        .left(px(source.left))
+                        .top(px(source.top))
+                        .w(px(source.width))
+                        .h(px(source.height))
+                        .rounded(r)
+                        .shadow(vec![source.shadow]),
+                );
             }
             let thumb = div()
                 .absolute()
@@ -194,7 +234,7 @@ fn swell_thumb(
                 .overflow_hidden()
                 .bg(theme::well())
                 .border(theme::border_px())
-                .border_color(edge)
+                .border_color(border)
                 .when(!empty, |d| d.child(widgets::framed_img(url.clone(), r, bw)));
             frame.child(glow).child(thumb)
         })
@@ -221,7 +261,7 @@ pub fn stream_card(
         .flex_col()
         .gap_2()
         .cursor_pointer()
-        .child(swell_thumb(hovered, reduce_motion, card_w, card_w * 9. / 16., info.thumbnail.clone(), theme::border(), theme::text()))
+        .child(swell_thumb(hovered, reduce_motion, card_w, card_w * 9. / 16., info.thumbnail.clone(), theme::border()))
         .child(
             div()
                 .flex()
@@ -266,7 +306,7 @@ pub fn live_stream_card(
     let watch = info.clone();
     let profile = info.channel_login.clone();
     let thumb_h = width * 9. / 16.;
-    let (border, hover_border) = if focused { (theme::accent(), theme::accent()) } else { (theme::border(), theme::text()) };
+    let border = if focused { theme::accent() } else { theme::border() };
     let name = div()
         .id("name")
         .flex_1()
@@ -327,7 +367,7 @@ pub fn live_stream_card(
                     .bg(theme::accent_soft()),
             )
         })
-        .child(swell_thumb(hovered, reduce_motion, width, thumb_h, info.thumbnail.clone(), border, hover_border))
+        .child(swell_thumb(hovered, reduce_motion, width, thumb_h, info.thumbnail.clone(), border))
         .child(
             div()
                 .flex()
@@ -626,10 +666,33 @@ mod tests {
         assert_eq!(swell_grow(1.0, true), 0.0);
         assert!((swell_grow(1.0, false) - 5.0).abs() < 1e-6);
         assert_eq!(swell_grow(0.0, false), 0.0);
-        assert!(glow_shadows(None, 0.0).is_empty());
-        let glow = glow_shadows(None, 1.0);
-        assert_eq!(glow.len(), 2);
-        assert!(glow.iter().all(|s| s.color.a > 0.0 && !s.inset));
+        assert!(glow_sources(None, 0.0, 255.0, 143.0).is_empty());
+        let glow = glow_sources(None, 1.0, 255.0, 143.0);
+        assert_eq!(glow.len(), 8);
+        assert!(glow.iter().all(|s| s.shadow.color.a > 0.0 && !s.shadow.inset));
+        let early = glow_sources(None, 0.4, 255.0, 143.0);
+        assert!(glow[0].shadow.blur_radius > early[0].shadow.blur_radius);
+    }
+
+    #[test]
+    fn glow_colors_sit_on_their_own_side() {
+        let purple = Hsla { h: 0.78, s: 0.6, l: 0.55, a: 1.0 };
+        let brown = Hsla { h: 0.07, s: 0.6, l: 0.5, a: 1.0 };
+        let colors = PictureColors {
+            top: None,
+            right: Some(purple),
+            bottom: None,
+            left: Some(brown),
+            top_left: None,
+            top_right: None,
+            bottom_right: None,
+            bottom_left: None,
+        };
+        let glow = glow_sources(Some(colors), 1.0, 255.0, 143.0);
+        assert!((glow[2].shadow.color.h - 0.78).abs() < 1e-4);
+        assert!(glow[2].left > 200.0);
+        assert!((glow[6].shadow.color.h - 0.07).abs() < 1e-4);
+        assert!(glow[6].left < 10.0);
     }
 
     #[test]
