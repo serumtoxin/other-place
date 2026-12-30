@@ -239,36 +239,38 @@ pub fn key_of(info: &WatchInfo) -> String {
     }
 }
 
+fn lift_at(lift: &Lift, b: Rect) -> Option<(Rect, Option<String>)> {
+    match lift {
+        Lift::Card if b.h > b.w * 0.5 => Some((Rect::new(b.x, b.y, b.w, b.w * 9. / 16.), None)),
+        Lift::Card => None,
+        Lift::Row { left, width } => {
+            let h = width * 9. / 16.;
+            Some((Rect::new(b.x + left, b.y + (b.h - h) / 2., *width, h), None))
+        }
+        Lift::Face { left, size, avatar } => {
+            let x = if b.w < size * 2. { b.x + (b.w - size) / 2. } else { b.x + left };
+            Some((Rect::new(x, b.y + (b.h - size) / 2., *size, *size), Some(avatar.clone())))
+        }
+    }
+}
+
 /// Remembers where the picture of a stream was when its card or row was pressed.
+/// This runs from an input handler, so it only records the place: pictures are
+/// loaded later, while the scene is prepared for painting.
 pub fn source<E: InteractiveElement + ParentElement>(el: E, info: &WatchInfo, lift: Lift) -> E {
     let at = Rc::new(Cell::new(Rect::default()));
     let seen = at.clone();
     let info = info.clone();
-    let press = Rc::new(move |window: &mut Window, cx: &mut App| {
-        let b = at.get();
-        let (rect, face) = match &lift {
-            Lift::Card if b.h > b.w * 0.5 => (Rect::new(b.x, b.y, b.w, b.w * 9. / 16.), None),
-            Lift::Card => return,
-            Lift::Row { left, width } => {
-                let h = width * 9. / 16.;
-                (Rect::new(b.x + left, b.y + (b.h - h) / 2., *width, h), None)
-            }
-            Lift::Face { left, size, avatar } => {
-                let x = if b.w < size * 2. { b.x + (b.w - size) / 2. } else { b.x + left };
-                (Rect::new(x, b.y + (b.h - size) / 2., *size, *size), Some(avatar.clone()))
-            }
-        };
-        if face.is_some() && !cx.reduce_motion() {
-            image(&info.thumbnail, window, cx);
-        }
+    let press = Rc::new(move || {
+        let Some((rect, face)) = lift_at(&lift, at.get()) else { return };
         with(|s| s.source = Some(Source { info: info.clone(), rect, face }));
     });
     let key_press = press.clone();
     el.child(canvas(move |b, _, _| seen.set(Rect::of(b)), |_, _, _, _| {}).absolute().inset_0())
-        .capture_any_mouse_down(move |_, window, cx| press(window, cx))
-        .capture_key_down(move |ev, window, cx| {
+        .capture_any_mouse_down(move |_, _, _| press())
+        .capture_key_down(move |ev, _, _| {
             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                key_press(window, cx);
+                key_press();
             }
         })
 }
@@ -1587,5 +1589,27 @@ mod tests {
         assert_eq!(slide_tab(&before, &added, 2, 1.), TabLook { dx: 0., width: 1., opacity: 1. });
         let replaced = strip(&["n", "b"], &[56., 160.], 0);
         assert_eq!(slide_tab(&before, &replaced, 0, 0.).opacity, 1.);
+    }
+
+    #[test]
+    fn presses_record_the_face_and_picture_they_lift() {
+        let row = Rect::new(10., 20., 120., 48.);
+        let (rect, face) = lift_at(&Lift::Row { left: 8., width: 40. }, row).unwrap();
+        assert_eq!(rect, Rect::new(18., 32.75, 40., 22.5));
+        assert_eq!(face, None);
+
+        let folded = Rect::new(0., 100., 44., 44.);
+        let (rect, face) = lift_at(&Lift::Face { left: 6., size: 32., avatar: "a.png".into() }, folded).unwrap();
+        assert_eq!(rect, Rect::new(6., 106., 32., 32.));
+        assert_eq!(face.as_deref(), Some("a.png"));
+
+        let wide = Rect::new(0., 100., 200., 44.);
+        let (rect, face) = lift_at(&Lift::Face { left: 10., size: 32., avatar: "a.png".into() }, wide).unwrap();
+        assert_eq!(rect, Rect::new(10., 106., 32., 32.));
+        assert!(face.is_some());
+
+        let card = Rect::new(100., 200., 320., 180.);
+        assert_eq!(lift_at(&Lift::Card, card), Some((Rect::new(100., 200., 320., 180.), None)));
+        assert_eq!(lift_at(&Lift::Card, Rect::new(100., 200., 320., 100.)), None);
     }
 }
