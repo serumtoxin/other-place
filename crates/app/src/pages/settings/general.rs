@@ -13,8 +13,8 @@ use crate::widgets::{self, ButtonStyle, Select, Slider, button, toggle};
 impl SettingsPage {
     pub(super) fn render_appearance(&self, r: Rows, s: &Settings) -> Vec<AnyElement> {
         let app = self.app_state.clone();
-        let theme_key: &'static str = crate::theme::THEMES[0].id;
-        let current_mode = s.appearance.mode_for(theme_key);
+        let theme_key = crate::theme::known_id(&s.appearance.theme).to_string();
+        let current_mode = s.appearance.mode_for(&theme_key);
         let cards = div()
             .flex()
             .flex_wrap()
@@ -22,11 +22,31 @@ impl SettingsPage {
             .children(crate::theme::ColorMode::ALL.iter().map(|mode| {
                 let app = app.clone();
                 let mode = *mode;
-                widgets::color_mode_card(theme_key, mode, current_mode == mode, move |_, _, cx| {
+                let card_theme = theme_key.clone();
+                let click_theme = theme_key.clone();
+                widgets::color_mode_card(&card_theme, mode, current_mode == mode, move |_, _, cx| {
                     app.update(cx, |st, cx| {
                         st.update_settings(cx, |s| {
-                            s.appearance.theme = theme_key.to_string();
-                            s.appearance.theme_modes.insert(theme_key.to_string(), mode.id().to_string());
+                            s.appearance.theme_modes.insert(click_theme.clone(), mode.id().to_string());
+                        })
+                    })
+                })
+            }));
+        let palettes = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(crate::theme::THEMES.iter().map(|theme| {
+                let app = app.clone();
+                widgets::palette_card(theme.id, theme.name, theme_key == theme.id, move |_, _, cx| {
+                    app.update(cx, |st, cx| {
+                        st.update_settings(cx, |s| {
+                            if s.appearance.theme == theme.id {
+                                return;
+                            }
+                            let mode = s.appearance.mode_for(&s.appearance.theme).id().to_string();
+                            s.appearance.theme = theme.id.to_string();
+                            s.appearance.theme_modes.entry(theme.id.to_string()).or_insert(mode);
                         })
                     })
                 })
@@ -36,10 +56,12 @@ impl SettingsPage {
             .flex_col()
             .gap_3()
             .child(cards)
-            .child(note("Washi is the paper; night is the ink; OLED goes true black."))
+            .child(note("Each palette has a light, a dark and an OLED version; OLED goes true black."))
             .into_any_element();
+        let palette_picker = div().flex().flex_col().gap_3().child(palettes).into_any_element();
         vec![
             plain_group("Color mode", modes),
+            plain_group("Palette", palette_picker),
             group(
                 "Layout",
                 vec![

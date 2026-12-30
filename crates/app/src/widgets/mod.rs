@@ -12,7 +12,7 @@ mod tooltip;
 
 pub use controls::{
     ButtonStyle, button, color_mode_card, icon_button, icon_button_sm, icon_button_sm_tinted,
-    icon_button_tinted, orb_button, tabs, toggle,
+    icon_button_tinted, orb_button, palette_card, tabs, toggle,
 };
 pub use popover::{Popover, menu_item, popover_surface};
 pub use primitives::{

@@ -97,9 +97,7 @@ impl AppState {
                 }
             });
             let mut settings: Settings = storage::load(SETTINGS_FILE);
-            if !crate::themes::THEMES.iter().any(|t| t.id == settings.appearance.theme) {
-                settings.appearance.theme = "ink".into();
-            }
+            settings.appearance.theme = crate::theme::known_id(&settings.appearance.theme).into();
             if settings.player.web_token.is_empty() {
                 settings.player.web_token = secrets::get(secrets::WEB_TOKEN).unwrap_or_default();
             } else {

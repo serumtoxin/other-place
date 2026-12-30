@@ -43,8 +43,8 @@ impl ColorMode {
     pub fn label(&self) -> &'static str {
         match self {
             ColorMode::System => "Follow system",
-            ColorMode::Light => "Washi",
-            ColorMode::Dark => "Night",
+            ColorMode::Light => "Light",
+            ColorMode::Dark => "Dark",
             ColorMode::Oled => "OLED",
         }
     }
@@ -127,6 +127,10 @@ thread_local! {
     static LOOK_ID: Cell<&'static str> = const { Cell::new("ink") };
     static STYLE: Cell<Style> = const { Cell::new(crate::themes::INK_STYLE) };
     static PALETTE: std::cell::RefCell<std::rc::Rc<Palette>> = std::cell::RefCell::new(std::rc::Rc::new(crate::themes::ink_paper()));
+}
+
+pub fn known_id(id: &str) -> &'static str {
+    THEMES.iter().find(|t| t.id == id).map_or(THEMES[0].id, |t| t.id)
 }
 
 pub fn resolve(id: &str, scheme: Scheme) -> (&'static str, Palette, Style) {
@@ -508,19 +512,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn light_text_meets_contrast_on_every_paper_surface() {
-        set_theme("ink", Scheme::Light);
-        for backdrop in [bg(), surface(), surface_2(), surface_3(), well()] {
-            for ink in [text(), text_muted(), text_dim(), accent(), success(), danger(), secondary(), link(), accent_ink()] {
+    fn text_meets_contrast_on_every_surface_in_every_scheme() {
+        for theme in THEMES {
+            for scheme in [Scheme::Light, Scheme::Dark, Scheme::Oled] {
+                set_theme(theme.id, scheme);
+                // Ink's Night and OLED are shipped unchanged with a few softer values; every other scheme holds 4.5.
+                let shipped_soft = theme.id == "ink" && scheme != Scheme::Light;
+                let text_floor = if shipped_soft { 4.0 } else { 4.5 };
+                for backdrop in [bg(), surface(), surface_2(), surface_3(), well()] {
+                    for ink in [text(), text_muted(), text_dim(), accent(), success(), danger(), secondary(), link(), accent_ink()] {
+                        assert!(
+                            contrast(ink, backdrop) >= text_floor,
+                            "{} {:?}: {ink:?} on {backdrop:?} is only {:.2}",
+                            theme.id,
+                            scheme,
+                            contrast(ink, backdrop)
+                        );
+                    }
+                }
+                assert!(contrast(on_accent(), accent()) >= 4.5, "{} {:?}: on_accent on accent", theme.id, scheme);
                 assert!(
-                    contrast(ink, backdrop) >= 4.5,
-                    "ink {ink:?} on {backdrop:?} is only {:.2}",
-                    contrast(ink, backdrop)
+                    contrast(on_media(), live()) >= if shipped_soft { 3.0 } else { 4.5 },
+                    "{} {:?}: on_media on live is only {:.2}",
+                    theme.id,
+                    scheme,
+                    contrast(on_media(), live())
                 );
+                assert!(contrast(on_marker(), marker()) >= 4.5, "{} {:?}: on_marker on marker", theme.id, scheme);
             }
         }
-        assert!(contrast(on_accent(), accent()) >= 4.5);
-        assert!(contrast(on_media(), live()) >= 4.5);
-        assert!(contrast(on_marker(), marker()) >= 4.5);
+        set_theme("ink", Scheme::Light);
+    }
+
+    #[test]
+    fn unknown_theme_falls_back_to_ink() {
+        let (light, _, _) = resolve("no-such-palette", Scheme::Light);
+        let (dark, _, _) = resolve("no-such-palette", Scheme::Dark);
+        let (oled, _, _) = resolve("no-such-palette", Scheme::Oled);
+        assert_eq!((light, dark, oled), ("ink", "ink-night", "ink-oled"));
+        assert_eq!(known_id("no-such-palette"), "ink");
+        assert_eq!(known_id("patina"), "patina");
+        assert_eq!(THEMES[0].id, "ink");
+        let ids: std::collections::BTreeSet<&str> = THEMES.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), THEMES.len());
     }
 }

@@ -224,6 +224,74 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     }))
 }
 
+pub fn palette_card(
+    theme_id: &str,
+    name: &'static str,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let strip = |scheme: Scheme| {
+        let (_, pal, _) = theme::resolve(theme_id, scheme);
+        div()
+            .flex_1()
+            .h_full()
+            .bg(pal.bg)
+            .p_1p5()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().w(px(26.)).h(px(7.)).bg(pal.text))
+            .child(div().w(px(34.)).h(px(4.)).bg(pal.text_dim))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .mt_1()
+                    .child(div().w(px(16.)).h(px(10.)).bg(pal.accent).border(theme::border_px()).border_color(pal.border))
+                    .child(div().w(px(10.)).h(px(10.)).bg(pal.marker).border(theme::border_px()).border_color(pal.border)),
+            )
+    };
+    let preview = div()
+        .flex()
+        .w(px(180.))
+        .h(px(50.))
+        .rounded(theme::radius_md())
+        .overflow_hidden()
+        .border(theme::border_px())
+        .border_color(theme::border())
+        .child(strip(Scheme::Light))
+        .child(strip(Scheme::Dark))
+        .child(strip(Scheme::Oled));
+    let preview = if selected { preview.shadow(theme::focus_ring()) } else { preview };
+    div()
+        .id(SharedString::from(format!("palette-{}", theme_id)))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2()
+        .rounded(theme::radius_md())
+        .cursor_pointer()
+        .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
+        .child(preview)
+        .child(
+            mono(11.)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .font_weight(if selected { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL })
+                .text_color(if selected { theme::text() } else { theme::text_muted() })
+                .child(
+                    div()
+                        .size(px(6.))
+                        .rounded_full()
+                        .when(selected, |d| d.bg(theme::accent()))
+                        .when(!selected, |d| d.bg(theme::text_dim().opacity(0.5))),
+                )
+                .child(name.to_lowercase()),
+        )
+        .on_click(on_click)
+}
+
 pub fn color_mode_card(
     theme_id: &str,
     mode: ColorMode,

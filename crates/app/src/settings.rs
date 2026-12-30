@@ -556,6 +556,22 @@ mod watch_tab_tests {
     use super::*;
 
     #[test]
+    fn appearance_from_0_2_1_and_older_files_loads() {
+        let saved: Settings = serde_json::from_str(
+            r#"{"appearance":{"color_mode":"dark","theme_modes":{"ink":"dark"},"theme":"ink"}}"#,
+        )
+        .unwrap();
+        assert_eq!(saved.appearance.theme, "ink");
+        assert_eq!(saved.appearance.mode().id(), "dark");
+        let older: Settings = serde_json::from_str(r#"{"appearance":{"color_mode":"light"}}"#).unwrap();
+        assert_eq!(older.appearance.theme, "ink");
+        assert_eq!(older.appearance.mode().id(), "light");
+        let unknown: Settings =
+            serde_json::from_str(r#"{"appearance":{"color_mode":"light","theme":"retired-palette"}}"#).unwrap();
+        assert_eq!(crate::theme::known_id(&unknown.appearance.theme), "ink");
+    }
+
+    #[test]
     fn old_tabs_restore_as_side_by_side() {
         let tab: SavedWatchTab = serde_json::from_str(r#"{"streams":[],"active":0,"spotlight":false,"main":false}"#).unwrap();
         assert_eq!(tab.split, MultistreamLayout::SideBySide);

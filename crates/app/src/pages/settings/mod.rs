@@ -70,7 +70,7 @@ impl Tab {
 
     fn blurb(self) -> &'static str {
         match self {
-            Tab::Appearance => "Washi, night or OLED",
+            Tab::Appearance => "Palette, light, dark or OLED",
             Tab::Account => "Your Twitch login",
             Tab::Chat => "How chat looks and loads",
             Tab::Emotes => "Emote providers and suggestions while typing",
