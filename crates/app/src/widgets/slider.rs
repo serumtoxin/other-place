@@ -116,10 +116,8 @@ impl RenderOnce for Slider {
                         .flex()
                         .justify_center()
                         .whitespace_nowrap()
-                        .rounded(theme::radius_sm())
+                        .rounded_full()
                         .bg(theme::marker())
-                        .border(theme::border_px())
-                        .border_color(theme::border())
                         .font_family(theme::mono_font())
                         .text_size(px(11.))
                         .text_color(theme::on_marker())
@@ -143,13 +141,12 @@ impl RenderOnce for Slider {
                         let inner_left = bounds.left() + knob;
                         let inner_w = (bounds.size.width - knob * 2.).max(px(1.));
                         let track = Bounds::new(point(bounds.left(), cy - track_h / 2.), size(bounds.size.width, track_h));
-                        window.paint_quad(quad(track, px(1.), pal.well, px(theme::border_w()), pal.border, Default::default()));
+                        window.paint_quad(quad(track, track_h / 2., pal.well, px(0.), gpui::transparent_black(), Default::default()));
                         if frac > 0.0 {
                             let filled = Bounds::new(track.origin, size(knob + inner_w * frac, track_h));
-                            window.paint_quad(quad(filled, px(1.), pal.accent, px(theme::border_w()), pal.border, Default::default()));
+                            window.paint_quad(quad(filled, track_h / 2., pal.accent, px(0.), gpui::transparent_black(), Default::default()));
                         }
-                        let bw = px(theme::border_w());
-                        let span_h = (track_h - bw * 2.).max(px(2.));
+                        let span_h = track_h;
                         for (s, e, color) in &spans {
                             let x0 = inner_left + inner_w * *s;
                             let x1 = inner_left + inner_w * *e;
@@ -166,8 +163,8 @@ impl RenderOnce for Slider {
                         let kx = inner_left + inner_w * frac;
                         let thumb = Bounds::new(point(kx - knob, cy - knob), size(knob * 2., knob * 2.));
                         let shadow = Bounds::new(point(kx - knob + px(2.), cy - knob + px(2.)), size(knob * 2., knob * 2.));
-                        window.paint_quad(quad(shadow, px(1.), pal.shadow, px(0.), gpui::transparent_black(), Default::default()));
-                        window.paint_quad(quad(thumb, px(1.), pal.surface_2, px(theme::border_w()), pal.border, Default::default()));
+                        window.paint_quad(quad(shadow, knob, pal.shadow, px(0.), gpui::transparent_black(), Default::default()));
+                        window.paint_quad(quad(thumb, knob, pal.surface_3, px(0.), gpui::transparent_black(), Default::default()));
 
                         let value_at = move |x: Pixels| -> f32 {
                             let f = ((x - inner_left) / inner_w).clamp(0.0, 1.0);

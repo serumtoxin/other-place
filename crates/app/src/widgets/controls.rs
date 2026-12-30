@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, MouseButton, ParentElement, SharedString, Stateful,
-    Styled, Window, div, prelude::*, px,
+    App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, MouseButton,
+    ParentElement, SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
 
 use crate::theme::{self, ColorMode, Scheme};
@@ -38,16 +38,21 @@ pub fn button(
         .on_click(on_click);
     base.font_family(theme::mono_font())
         .text_size(px(12.))
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(if primary { theme::accent() } else { theme::border() })
-        .bg(if primary { theme::accent() } else { gpui::transparent_black() })
+        .rounded_full()
+        .bg(if primary { theme::accent() } else { theme::well() })
         .text_color(if primary { theme::on_accent() } else { theme::text() })
         .when(hovered, |d| {
             if primary {
                 d.bg(theme::accent_hover())
             } else {
-                d.bg(theme::hover()).border_color(theme::text_dim())
+                d.bg(theme::hover())
+            }
+        })
+        .active(|d| {
+            if primary {
+                d.bg(theme::accent_hover()).opacity(0.9)
+            } else {
+                d.bg(theme::hover()).opacity(0.9)
             }
         })
         .child(SharedString::from(label.to_lowercase()))
@@ -67,22 +72,20 @@ pub fn icon_button_tinted(
     color: Hsla,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let b = div()
+    div()
         .id(id)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(theme::spacing::CONTROL_H))
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(gpui::transparent_black())
+        .rounded(theme::radius_md())
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(icon(icon_name).text_color(color))
-        .on_click(on_click);
-    b.hover(|s| s.border_color(theme::border()).bg(theme::surface_2()))
+        .hover(|s| s.bg(theme::hover()))
         .active(|s| s.bg(if theme::is_light() { theme::marker() } else { theme::accent_soft() }))
+        .child(icon(icon_name).text_color(color))
+        .on_click(on_click)
 }
 
 /// Compact 22×22px icon button for dense headers, toolbars, and banners.
@@ -109,11 +112,9 @@ pub fn icon_button_sm_tinted(
         .justify_center()
         .size(px(theme::spacing::CONTROL_SM_H))
         .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .hover(|s| s.border_color(theme::border()).bg(theme::surface_2()))
+        .hover(|s| s.bg(theme::hover()))
         .active(|s| s.bg(if theme::is_light() { theme::marker() } else { theme::accent_soft() }))
         .child(icon(icon_name).size_3p5().text_color(color))
         .on_click(on_click)
@@ -132,9 +133,7 @@ pub fn orb_button(
         .items_center()
         .justify_center()
         .size(px(size_px))
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(theme::border())
+        .rounded(theme::radius_md())
         .bg(theme::accent())
         .cursor_pointer()
         .hover(|s| s.bg(theme::accent_hover()))
@@ -153,23 +152,15 @@ pub fn toggle(
         .flex()
         .flex_none()
         .items_center()
-        .w(px(44.))
+        .w(px(42.))
         .h(px(24.))
         .p(px(2.))
-        .rounded(theme::radius_sm())
-        .border(theme::border_px())
-        .border_color(theme::border())
+        .rounded_full()
+        .bg(if on { theme::accent() } else { theme::text_dim() })
         .cursor_pointer()
-        .bg(if on { theme::accent() } else { theme::well() })
+        .hover(|s| s.bg(if on { theme::accent_hover() } else { theme::text_muted() }))
         .when(on, |d| d.justify_end())
-        .child(
-            div()
-                .size(px(16.))
-                .rounded(theme::inner_radius(theme::radius_sm(), theme::border_w() + 2.))
-                .bg(if on { theme::surface_2() } else { theme::text_dim() })
-                .border(px(if on { theme::border_w() } else { 0. }))
-                .border_color(theme::border()),
-        )
+        .child(div().size(px(20.)).rounded_full().bg(if on { theme::surface_3() } else { theme::surface_2() }))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| on_change(!on, window, cx))
 }
@@ -179,23 +170,56 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     items: Vec<(T, SharedString)>,
     selected: T,
     on_select: impl Fn(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let on_select = Rc::new(on_select);
-    div().id(id).flex().flex_wrap().min_w_0().gap_x_4().children(items.into_iter().enumerate().map(|(i, (value, label))| {
+    let id: ElementId = id.into();
+    let handles: Vec<FocusHandle> = (0..items.len())
+        .map(|i| {
+            window
+                .use_keyed_state((id.clone(), format!("focus-{i}")), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+                .tab_stop(true)
+        })
+        .collect();
+    div().id(id).flex().flex_wrap().min_w_0().gap_x_1().children(items.into_iter().enumerate().map(|(i, (value, label))| {
         let active = value == selected;
-        let on_select = on_select.clone();
+        let click_select = on_select.clone();
+        let key_select = on_select.clone();
+        let handle = handles[i].clone();
+        let (click_handle, key_handle) = (handle.clone(), handle.clone());
+        let (click_value, key_value) = (value.clone(), value);
         mono(12.)
             .id(("tab", i))
+            .track_focus(&handle)
             .flex()
             .items_center()
+            .justify_center()
             .h(px(28.))
+            .px_2p5()
+            .rounded_full()
+            .border(px(2.))
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| on_select(value.clone(), window, cx))
-            .border_b(px(2.))
-            .border_color(if active { theme::accent() } else { gpui::transparent_black() })
+            .on_click(move |_, window, cx| {
+                window.focus(&click_handle, cx);
+                click_select(click_value.clone(), window, cx);
+            })
+            .on_key_down(move |ev, window, cx| {
+                if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
+                    cx.stop_propagation();
+                    window.focus(&key_handle, cx);
+                    key_select(key_value.clone(), window, cx);
+                }
+            })
+            .focus_visible(|s| s.border_color(theme::accent()))
+            .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
             .text_color(if active { theme::text() } else { theme::text_muted() })
-            .when(!active, |d| d.hover(|s| s.text_color(theme::text()).border_color(theme::border())))
+            .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
+            .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
             .child(SharedString::from(label.to_lowercase()))
     }))
 }
@@ -231,7 +255,7 @@ pub fn color_mode_card(
         .flex()
         .w(px(180.))
         .h(px(84.))
-        .rounded(theme::radius_sm())
+        .rounded(theme::radius_md())
         .overflow_hidden()
         .border(theme::border_px())
         .border_color(theme::border());
@@ -241,6 +265,7 @@ pub fn color_mode_card(
         ColorMode::Dark => preview.child(swatch(Scheme::Dark)),
         ColorMode::Oled => preview.child(swatch(Scheme::Oled)),
     };
+    let preview = if selected { preview.shadow(theme::focus_ring()) } else { preview };
     div()
         .id(SharedString::from(format!("mode-{}", mode.id())))
         .flex()
@@ -248,23 +273,22 @@ pub fn color_mode_card(
         .gap_2()
         .p_2()
         .rounded(theme::radius_md())
-        .border(theme::border_px())
-        .border_color(if selected { theme::accent() } else { gpui::transparent_black() })
         .cursor_pointer()
         .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
         .child(preview)
         .child(
-            mono(11.5)
+            mono(11.)
                 .flex()
                 .items_center()
                 .gap_1p5()
+                .font_weight(if selected { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL })
                 .text_color(if selected { theme::text() } else { theme::text_muted() })
                 .child(
                     div()
                         .size(px(6.))
                         .rounded_full()
                         .when(selected, |d| d.bg(theme::accent()))
-                        .when(!selected, |d| d.border(theme::border_px()).border_color(theme::text_dim())),
+                        .when(!selected, |d| d.bg(theme::text_dim().opacity(0.5))),
                 )
                 .child(mode.label().to_lowercase()),
         )

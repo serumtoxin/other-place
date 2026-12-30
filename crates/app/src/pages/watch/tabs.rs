@@ -9,11 +9,13 @@ use gpui::{
 
 use super::{AddTo, MAX_STREAMS, Parked, Slot, Tab, WatchEvent, WatchPage};
 use crate::chat::dock::ChatDock;
+use crate::frog;
 use crate::player_view::WatchInfo;
 use crate::settings::{MultistreamLayout, SavedStream, SavedWatchTab, WatchTabs};
 use crate::userdata::HistoryKind;
 use crate::widgets::{self, ImageTooltip, Tooltip};
 use crate::{runtime, theme};
+use player::PlaybackState;
 
 actions!(
     watch,
@@ -93,11 +95,11 @@ struct DraggedTab {
 impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         widgets::mono(11.)
-            .px_2()
+            .px_2p5()
             .py_1()
+            .rounded_full()
             .bg(theme::surface_2())
-            .border(theme::border_px())
-            .border_color(theme::accent())
+            .shadow(theme::popover_shadow())
             .text_color(theme::text())
             .child(self.label.clone())
     }
@@ -113,6 +115,7 @@ enum Drop {
 type TabAction = Rc<dyn Fn(&mut WatchPage, &mut Window, &mut Context<WatchPage>)>;
 
 struct TabLook {
+    key: String,
     names: Vec<String>,
     live: Option<bool>,
     tip: (String, String, String),
@@ -335,6 +338,13 @@ impl WatchPage {
         }
         self.show_tab(target, window, cx);
         self.tabs_changed(cx);
+        if !cx.reduce_motion()
+            && !self.fullscreen
+            && !self.theater
+            && let Some((key, preview)) = self.shown_stream(cx)
+        {
+            frog::touch(key, preview);
+        }
     }
 
     pub(super) fn find_watch_tab(&self, info: &WatchInfo, cx: &App) -> Option<(usize, usize, bool)> {
@@ -525,7 +535,7 @@ impl WatchPage {
     }
 
     fn is_main(&self, pos: usize) -> bool {
-        if pos == self.tab { self.main } else { self.tabs.get(self.hidden_index(pos)).is_some_and(|t| t.main) }
+        if pos == self.tab { self.main || self.parked.as_ref().is_some_and(|t| t.main) } else { self.tabs.get(self.hidden_index(pos)).is_some_and(|t| t.main) }
     }
 
     fn set_main_tab(&mut self, pos: usize, cx: &mut Context<Self>) {
@@ -838,14 +848,18 @@ impl WatchPage {
             }
             v
         } else {
-            let t = &self.tabs[self.hidden_index(pos)];
+            Vec::new()
+        };
+        let resting = if pos == self.tab { self.parked.as_ref().filter(|_| streams.is_empty()) } else { Some(&self.tabs[self.hidden_index(pos)]) };
+        if let Some(t) = resting {
             let mut v: Vec<_> = t.streams.iter().map(|p| (p.info.clone(), p.stream.clone())).collect();
             if t.active < v.len() {
                 let a = v.remove(t.active);
                 v.insert(0, a);
             }
-            v
-        };
+            streams = v;
+        }
+        let key = streams.iter().map(|(i, _)| frog::key_of(i)).collect::<Vec<_>>().join("+");
         let names: Vec<String> = streams.iter().map(|(i, _)| if i.channel_name.is_empty() { i.channel_login.clone() } else { i.channel_name.clone() }).collect();
         let lives: Vec<bool> = streams.iter().filter(|(i, _)| i.kind == HistoryKind::Stream).map(|(_, s)| s.is_some()).collect();
         let live = (!lives.is_empty()).then(|| lives.iter().any(|l| *l));
@@ -860,7 +874,7 @@ impl WatchPage {
             ),
             None => (String::new(), "Empty tab".into(), String::new()),
         };
-        TabLook { names, live, tip }
+        TabLook { key, names, live, tip }
     }
 
     pub(super) fn render_tab_strip(
@@ -868,13 +882,29 @@ impl WatchPage {
         popover: Option<AnyElement>,
         grid_popover: Option<AnyElement>,
         floating: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = self.tab_count();
         let dragging = cx.has_active_drag();
-        let tabs: Vec<AnyElement> = (0..count)
+        let handles: Vec<gpui::FocusHandle> = (0..count)
             .map(|pos| {
-                let look = self.tab_look(pos, cx);
+                window
+                    .use_keyed_state(("watch-tab-focus", pos), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone()
+                    .tab_stop(true)
+            })
+            .collect();
+        let looks: Vec<TabLook> = (0..count).map(|pos| self.tab_look(pos, cx)).collect();
+        if self.strip_shown.replace(Some((self.tab, count))) != Some((self.tab, count)) {
+            self.strip_scroll.scroll_to_item(self.tab);
+        }
+        let moving = if floating { None } else { frog::strip(looks.iter().map(|l| l.key.clone()).collect(), self.tab) };
+        let tabs: Vec<AnyElement> = looks
+            .into_iter()
+            .enumerate()
+            .map(|(pos, look)| {
                 let shown = pos == self.tab;
                 let label = Self::tab_label(&look.names).to_lowercase();
                 let (thumb, title, mut sub) = look.tip;
@@ -902,26 +932,66 @@ impl WatchPage {
                         })
                         .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| this.drop_tab(d.pos, pos, at, window, cx)))
                 };
+                let handle = handles[pos].clone();
+                let (click_handle, key_handle) = (handle.clone(), handle);
+                let entity = cx.entity();
+                let motion = moving.as_ref().map(|(strip, tabs)| (*strip, tabs[pos]));
+                let dx = motion.map_or(0., |(_, t)| t.dx);
+                let label_opacity = motion.filter(|_| shown).map_or(1., |(s, _)| s.label);
+                let pill = motion.map(|(s, t)| {
+                    let q = if shown { s.squash } else { 0. };
+                    div()
+                        .absolute()
+                        .top(px(30. * q - 2.))
+                        .bottom(px(-(-q).max(0.) * 4. - 2.))
+                        .left(px(-2.))
+                        .right(px(-2.))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(gpui::relative(-q * 0.25))
+                                .w(gpui::relative(t.width * (1. + q * 0.5)))
+                                .rounded_full()
+                                .when(shown, |d| d.bg(theme::accent_soft())),
+                        )
+                });
                 div()
                     .id(("watch-tab", pos))
+                    .track_focus(&handles[pos])
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap_1()
-                    .h(px(26.))
-                    .px_2()
-                    .border_b(px(2.))
-                    .border_color(if shown { theme::accent() } else { gpui::transparent_black() })
+                    .gap_1p5()
+                    .h(px(30.))
+                    .px_2p5()
+                    .rounded_full()
+                    .border(px(2.))
+                    .border_color(gpui::transparent_black())
+                    .bg(if shown && motion.is_none() { theme::accent_soft() } else { gpui::transparent_black() })
+                    .when_some(motion, |d, (_, t)| d.left(px(dx)).opacity(t.opacity))
+                    .children(pill)
+                    .when(!floating, |d| {
+                        d.child(gpui::canvas(move |b, _, _| frog::set_tab(pos, b, dx), |_, _, _, _| {}).absolute().top(px(-2.)).left(px(-2.)).right(px(-2.)).bottom(px(-2.)))
+                    })
                     .text_color(if shown { theme::text() } else { theme::text_muted() })
                     .cursor_pointer()
-                    .hover(|s| s.text_color(theme::text()))
+                    .when(!shown, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
+                    .focus_visible(|s| s.border_color(theme::accent()))
                     .when_some(look.live, |d, on| {
-                        d.child(div().flex_none().size(px(6.)).rounded_full().bg(if on { theme::live() } else { theme::text_dim().opacity(0.5) }))
+                        d.child(div().flex_none().size(px(6.)).rounded_full().opacity(label_opacity).bg(if on { theme::live() } else { theme::text_dim().opacity(0.5) }))
                     })
-                    .when(main, |d| d.child(widgets::icon("play").size_3()))
-                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3()))
-                    .child(widgets::mono(11.).max_w(px(160.)).child(widgets::fit_quiet(label.clone())))
+                    .when(main, |d| d.child(widgets::icon("play").size_3().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .child(
+                        widgets::mono(11.)
+                            .max_w(px(160.))
+                            .opacity(label_opacity)
+                            .when(shown, |d| d.font_weight(gpui::FontWeight::BOLD))
+                            .child(widgets::fit_quiet(label.clone())),
+                    )
                     .child(
                         div()
                             .id(("close-watch-tab", pos))
@@ -929,8 +999,9 @@ impl WatchPage {
                             .items_center()
                             .justify_center()
                             .size(px(16.))
-                            .rounded(theme::radius_sm())
-                            .text_color(theme::text_dim())
+                            .opacity(label_opacity)
+                            .rounded_full()
+                            .text_color(if shown { theme::text_muted() } else { theme::text_dim() })
                             .hover(|s| s.text_color(theme::text()).bg(theme::hover()))
                             .child(widgets::icon("x").size_3())
                             .tooltip(|_, cx| Tooltip::view(format!("Close tab ({}, or middle-click)", keys("⌘W", "Ctrl+W")), cx))
@@ -948,7 +1019,17 @@ impl WatchPage {
                     })
                     .when(dragging, |d| d.child(zone(Drop::Before, cx)).child(zone(Drop::Merge, cx)).child(zone(Drop::After, cx)))
                     .on_drag(DraggedTab { pos, label }, |d, _, _, cx| cx.new(|_| d.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| this.switch_tab(pos, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&click_handle, cx);
+                        this.switch_tab(pos, window, cx);
+                    }))
+                    .on_key_down(move |ev, window, cx| {
+                        if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
+                            cx.stop_propagation();
+                            window.focus(&key_handle, cx);
+                            entity.update(cx, |this, cx| this.switch_tab(pos, window, cx));
+                        }
+                    })
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close_tab(pos, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         this.tab_menu = Some((pos, e.position));
@@ -961,13 +1042,11 @@ impl WatchPage {
             .id("watch-tab-bar")
             .flex()
             .when(!floating, |d| d.flex_none())
-            .when(floating, |d| d.max_w_full().rounded(theme::radius_sm()).shadow_md())
+            .when(floating, |d| d.max_w_full().rounded_full().bg(theme::surface_2()).shadow(theme::popover_shadow()))
             .items_center()
             .gap_1()
             .p_1()
-            .bg(theme::surface())
-            .when(floating, |d| d.border(theme::border_px()).border_color(theme::border()))
-            .when(!floating, |d| d.border_b(theme::border_px()).border_color(theme::border()))
+            .px_2()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.strip_hovered = *hovered;
                 cx.notify();
@@ -982,6 +1061,7 @@ impl WatchPage {
                     .min_w_0()
                     .gap_1()
                     .overflow_x_scroll()
+                    .track_scroll(&self.strip_scroll)
                     .children(tabs),
             )
             .when(floating, |d| {
@@ -1011,6 +1091,7 @@ impl WatchPage {
             .child(
                 div()
                     .relative()
+                    .when_some(moving.as_ref(), |d, (s, _)| d.opacity(s.rest))
                     .child(
                         widgets::icon_button("new-watch-tab", "plus", cx.listener(|this, _, window, cx| this.toggle_add(AddTo::NewTab, window, cx)))
                             .tooltip(|_, cx| Tooltip::view("New tab (or middle-click a stream anywhere)", cx)),
@@ -1018,7 +1099,41 @@ impl WatchPage {
                     .children(popover),
             )
             .children(self.render_tab_menu(floating, cx))
-            .into_any_element()
+            .map(|d| match moving {
+                Some((s, _)) => gpui::deferred(d.opacity(s.opacity)).into_any_element(),
+                None => d.into_any_element(),
+            })
+    }
+
+    /// The strip on its own, while the page it belonged to has already gone.
+    pub fn left_strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.render_tab_strip(None, None, false, window, cx)
+    }
+
+    /// The stream in front: its key and preview picture.
+    pub fn shown_stream(&self, cx: &App) -> Option<(String, String)> {
+        let slot = &self.slots[self.active.min(self.slots.len() - 1)];
+        let info = slot.player.read(cx).info()?;
+        let preview = slot.stream.as_ref().map(|s| s.thumbnail.clone()).filter(|t| !t.is_empty());
+        Some((frog::key_of(info), preview.unwrap_or_else(|| info.thumbnail.clone())))
+    }
+
+    pub fn current_frame(&self, cx: &App) -> Option<frog::Frame> {
+        self.slots[self.active.min(self.slots.len() - 1)].player.read(cx).current_frame()
+    }
+
+    /// Set once the stream in front has something to show; true when that is an error or an offline message.
+    pub fn arrival(&self, cx: &App) -> Option<bool> {
+        let view = self.slots[self.active.min(self.slots.len() - 1)].player.read(cx);
+        if view.current_frame().is_some() {
+            return Some(false);
+        }
+        let status = view.player().status();
+        match status.state {
+            PlaybackState::Error | PlaybackState::Ended => Some(true),
+            PlaybackState::Playing if status.quality.is_some_and(|q| q.to_lowercase().contains("audio")) => Some(false),
+            _ => None,
+        }
     }
 
     fn render_tab_menu(&self, in_floating_strip: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1072,8 +1187,13 @@ impl WatchPage {
                     }),
                 )
                 .when_some(hint, |d, h| {
+                    let hint_color = if hovered {
+                        if theme::is_light() { theme::text_muted() } else { theme::on_accent() }
+                    } else {
+                        theme::text_dim()
+                    };
                     d.child(div().flex_1())
-                        .child(widgets::mono(12.).text_color(if hovered { theme::on_accent() } else { theme::text_dim() }).child(h))
+                        .child(widgets::mono(12.).text_color(hint_color).child(h))
                 })
             }));
         Some(

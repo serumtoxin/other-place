@@ -1,15 +1,18 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext, AsyncApp, Context, Entity, FontWeight, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Task, WeakEntity, Window, WindowControlArea, div, prelude::*, px,
+    AppContext, AsyncApp, Bounds, Context, Entity, FontWeight, Focusable, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Render, SpringConfig, SpringState, StatefulInteractiveElement, Styled,
+    Subscription, Task, WeakEntity, Window, WindowControlArea, div, point, prelude::*, px, size,
 };
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use gpui::{CursorStyle, Decorations, ResizeEdge};
 use twitch::helix::ChannelResult;
 
+use crate::frog;
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
@@ -19,6 +22,214 @@ use crate::state::AppState;
 use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput};
 use crate::widgets::{self, Tooltip};
+
+const DOT_SLOTS: usize = 6;
+const DOT_SIZE: f32 = 4.;
+const DOT_SPRING: SpringConfig = SpringConfig::new(640., 46., 1.);
+const DOT_SETTLE: f32 = 0.15;
+const DOT_FADE_MS: f32 = 150.;
+
+struct NavDot {
+    slots: [Option<Bounds<Pixels>>; DOT_SLOTS],
+    slot: Option<usize>,
+    initialized: bool,
+    left: SpringState,
+    target: f32,
+    alpha: f32,
+    fade_from: f32,
+    fade_to: f32,
+    fade_start: Instant,
+    fade_ms: f32,
+    pos: (f32, f32),
+    last: Instant,
+}
+
+impl NavDot {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            slots: [None; DOT_SLOTS],
+            slot: None,
+            initialized: false,
+            left: SpringState::default(),
+            target: 0.,
+            alpha: 0.,
+            fade_from: 0.,
+            fade_to: 0.,
+            fade_start: now,
+            fade_ms: 0.,
+            pos: (0., 0.),
+            last: now,
+        }
+    }
+
+    fn hide_now(&mut self) {
+        self.initialized = true;
+        self.slot = None;
+        self.alpha = 0.;
+        self.fade_from = 0.;
+        self.fade_to = 0.;
+        self.fade_ms = 0.;
+        self.left.velocity = 0.;
+    }
+
+    fn start_fade(&mut self, to: f32, now: Instant) {
+        if self.fade_to == to && self.fade_ms > 0. {
+            return;
+        }
+        if self.alpha == to {
+            self.fade_to = to;
+            self.fade_ms = 0.;
+            return;
+        }
+        self.fade_from = self.alpha;
+        self.fade_to = to;
+        self.fade_start = now;
+        self.fade_ms = DOT_FADE_MS;
+    }
+
+    fn advance(&mut self, desired: Option<usize>, now: Instant, reduce: bool) -> (Option<(Bounds<Pixels>, f32)>, bool) {
+        let desired_bounds = desired.and_then(|i| self.slots[i]);
+        let desired = desired.filter(|_| desired_bounds.is_some());
+        let target = desired_bounds.map(|b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+
+        if !self.initialized {
+            self.initialized = true;
+            self.last = now;
+            self.fade_from = 0.;
+            self.fade_to = 0.;
+            self.fade_ms = 0.;
+            self.fade_start = now;
+            if let Some((tx, ty)) = target {
+                self.slot = desired;
+                self.left = SpringState { position: tx, velocity: 0. };
+                self.target = tx;
+                self.pos = (tx, ty);
+                self.alpha = 1.;
+                self.fade_to = 1.;
+            } else {
+                self.slot = None;
+                self.alpha = 0.;
+            }
+            return self.out(false);
+        }
+
+        let dt = now.saturating_duration_since(self.last).as_secs_f32();
+        self.last = now;
+        let was_moving = self.slot.is_some() && !DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE);
+        let was_fading = self.fade_ms > 0.;
+        let mut step_dt = dt;
+
+        match (self.slot, desired) {
+            (None, Some(new)) => {
+                if let Some((tx, _)) = target {
+                    self.slot = Some(new);
+                    self.left = SpringState { position: tx, velocity: 0. };
+                    self.target = tx;
+                    self.start_fade(1., now);
+                    self.last = now;
+                    step_dt = 0.;
+                }
+            }
+            (Some(old), Some(new)) => {
+                if let Some((tx, _)) = target {
+                    if old == new {
+                        if !was_moving && !was_fading && self.alpha >= 0.999 {
+                            self.left = SpringState { position: tx, velocity: 0. };
+                            self.target = tx;
+                            self.last = now;
+                            step_dt = 0.;
+                        } else {
+                            self.target = tx;
+                        }
+                    } else {
+                        self.slot = Some(new);
+                        self.target = tx;
+                        if !was_moving {
+                            self.last = now;
+                            step_dt = 0.;
+                        }
+                        if self.alpha < 0.999 {
+                            self.start_fade(1., now);
+                        }
+                    }
+                }
+            }
+            (Some(_), None) => {
+                self.slot = None;
+                self.left.velocity = 0.;
+                self.target = self.left.position;
+                self.last = now;
+                step_dt = 0.;
+                self.start_fade(0., now);
+            }
+            (None, None) => {
+                self.left.velocity = 0.;
+                self.last = now;
+                step_dt = 0.;
+            }
+        }
+
+        let mut spring_moving = false;
+        if self.slot.is_some() {
+            if reduce {
+                self.left = SpringState { position: self.target, velocity: 0. };
+            } else if step_dt > 0. && !DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                self.left = DOT_SPRING.step(self.left, self.target, step_dt);
+                if DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                    self.left = SpringState { position: self.target, velocity: 0. };
+                } else {
+                    spring_moving = true;
+                }
+            } else if DOT_SPRING.is_settled(self.left, self.target, DOT_SETTLE) {
+                self.left = SpringState { position: self.target, velocity: 0. };
+            } else {
+                spring_moving = true;
+            }
+        } else {
+            self.left.velocity = 0.;
+        }
+
+        let fade_moving = if self.fade_ms > 0. {
+            if reduce {
+                self.alpha = self.fade_to;
+                self.fade_ms = 0.;
+                false
+            } else {
+                let t = now.saturating_duration_since(self.fade_start).as_secs_f32() * 1000. / self.fade_ms;
+                if t >= 1. {
+                    self.alpha = self.fade_to;
+                    self.fade_ms = 0.;
+                    false
+                } else {
+                    self.alpha = self.fade_from + (self.fade_to - self.fade_from) * (1. - (1. - t).powi(3));
+                    true
+                }
+            }
+        } else {
+            if reduce {
+                self.alpha = self.fade_to;
+            }
+            false
+        };
+
+        if let Some((_, ty)) = target {
+            self.pos = (self.left.position, ty);
+        }
+
+        self.out(spring_moving || fade_moving)
+    }
+
+    fn out(&self, moving: bool) -> (Option<(Bounds<Pixels>, f32)>, bool) {
+        let shown = (self.alpha > 0.001).then(|| {
+            (
+                Bounds::new(point(px(self.pos.0), px(self.pos.1)), size(px(DOT_SIZE), px(DOT_SIZE))),
+                self.alpha,
+            )
+        });
+        (shown, moving)
+    }
+}
 
 pub struct TopBar {
     search: Entity<TextInput>,
@@ -33,6 +244,9 @@ pub struct TopBar {
     pub can_go_back: bool,
     pub active: ActivePage,
     pub watching: bool,
+    pub settings_open: bool,
+    menu_open: bool,
+    dot: Rc<RefCell<NavDot>>,
     _subs: Vec<Subscription>,
 }
 
@@ -44,7 +258,10 @@ impl TopBar {
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.observe(&app_state, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-            cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |this: &mut TopBar, _, cx| {
+                this.menu_open = false;
+                cx.notify();
+            }),
         ];
         Self {
             search,
@@ -59,6 +276,9 @@ impl TopBar {
             can_go_back: false,
             active: ActivePage::Browse,
             watching: false,
+            settings_open: false,
+            menu_open: false,
+            dot: Rc::new(RefCell::new(NavDot::new())),
             _subs: subs,
         }
     }
@@ -203,6 +423,7 @@ impl TopBar {
                             .cursor_pointer()
                             .when(i == self.selected, |d| d.bg(theme::accent_soft()))
                             .hover(|s| s.bg(theme::hover()))
+                            .map(|d| frog::source(d, &WatchInfo::live(&r.login), frog::Lift::Face { left: 6., size: 32., avatar: r.avatar.clone() }))
                             .child(widgets::live_avatar(r.avatar.clone(), px(32.), live))
                             .child(
                                 div()
@@ -261,7 +482,84 @@ impl TopBar {
         let mark_w = f32::from(crate::app_icon::size(mark_height(chrome), mark_height(chrome)).width);
         let name_chars = me.as_ref().map(|m| unicode_segmentation::UnicodeSegmentation::graphemes(widgets::shorten_name(&m.login).as_ref(), true).count());
         let fit = Fit::pick(width, left_pad(chrome), mark_w, right, name_chars, self.watching);
+        {
+            let mut dot = self.dot.borrow_mut();
+            dot.slots = [None; DOT_SLOTS];
+            frog::forget_link();
+            if (fit.search.is_none() && self.search_open) || fit.nav_menu {
+                dot.hide_now();
+            }
+        }
         self.masthead(chrome, fit, window, focused, me, results, cx)
+    }
+
+    fn pages_menu(&self, active: ActivePage, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mut pages: Vec<(&'static str, &'static str, bool, NavRequest)> = vec![
+            ("grid", "browse", active == ActivePage::Browse, NavRequest::Browse),
+            ("heart", "following", active == ActivePage::Following, NavRequest::Following),
+            ("tv", "tv", active == ActivePage::Tv, NavRequest::Tv),
+            ("history", "history", active == ActivePage::History, NavRequest::History),
+        ];
+        if self.watching {
+            pages.push(("play", "watching", active == ActivePage::Watch, NavRequest::ResumeWatch));
+        }
+        pages.push(("settings", "settings", false, NavRequest::Settings));
+        let menu = self.menu_open.then(|| {
+            gpui::deferred(
+                widgets::popover_surface("topbar-pages-menu")
+                    .absolute()
+                    .top(px(52.))
+                    .left(px(-4.))
+                    .min_w(px(180.))
+                    .p(px(theme::spacing::POPOVER_MENU_PAD))
+                    .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                        if this.menu_open {
+                            crate::clicks::dismissed("topbar-pages");
+                            this.menu_open = false;
+                            cx.notify();
+                        }
+                    }))
+                    .children(pages.into_iter().enumerate().map(|(i, (icon_name, label, on, req))| {
+                        let req = req.clone();
+                        widgets::menu_item(("topbar-page", i), icon_name, label, cx.listener(move |this, _, _, cx| {
+                            this.menu_open = false;
+                            cx.notify();
+                            nav::navigate(cx, req.clone());
+                        }))
+                        .when(on, |d| d.text_color(theme::accent_ink()).font_weight(FontWeight::BOLD))
+                    })),
+            )
+            .with_priority(theme::z::MENU)
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .items_center()
+            .child(
+                widgets::mono(12.5)
+                    .id("nav-pages")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .text_color(if self.menu_open { theme::text() } else { theme::text_muted() })
+                    .hover(|s| s.text_color(theme::text()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child("pages")
+                    .when(self.watching, |d| d.relative().map(dip).child(frog::mark(frog::Mark::Link)))
+                    .child(widgets::icon("chevron-down").size(px(10.)).text_color(if self.menu_open { theme::text() } else { theme::text_muted() }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !crate::clicks::just_dismissed("topbar-pages") {
+                            this.menu_open = !this.menu_open;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .children(menu)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -275,7 +573,8 @@ impl TopBar {
         results: Option<gpui::Stateful<gpui::Div>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let link = |id: &'static str, label: &'static str, active: bool, req: NavRequest| {
+        let link = |id: &'static str, label: &'static str, slot: usize, active: bool, req: NavRequest| {
+            let measure = self.dot.clone();
             widgets::mono(12.5)
                 .id(id)
                 .flex()
@@ -289,7 +588,14 @@ impl TopBar {
                 .hover(|s| s.text_color(theme::text()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
-                .child(div().size(px(4.)).rounded_full().when(active, |d| d.bg(theme::accent())))
+                .when(id == "nav-watching", |d| d.relative().map(dip).child(frog::mark(frog::Mark::Link)))
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| measure.borrow_mut().slots[slot] = Some(bounds),
+                        |_, _, _, _| {},
+                    )
+                    .size(px(DOT_SIZE)),
+                )
                 .on_click(move |_, _, cx| nav::navigate(cx, req.clone()))
         };
         let visible = self.app_state.read(cx).settings.layout.chat_visible;
@@ -297,6 +603,42 @@ impl TopBar {
         let searching = fit.search.is_none() && self.search_open;
         let mark = if fit.chat_label { mark_height(chrome) } else { 28. };
         let buttons = window_buttons(window);
+        let dot_slot = if self.settings_open {
+            None
+        } else {
+            match a {
+                ActivePage::Browse => Some(0),
+                ActivePage::Following => Some(1),
+                ActivePage::Tv => Some(2),
+                ActivePage::History => Some(3),
+                ActivePage::Watch if self.watching => Some(4),
+                _ => None,
+            }
+        };
+        let dot = self.dot.clone();
+        let dot_overlay = gpui::canvas(
+            move |_, window, cx| {
+                let (shown, moving) = dot.borrow_mut().advance(dot_slot, Instant::now(), cx.reduce_motion());
+                if moving {
+                    window.request_animation_frame();
+                }
+                shown
+            },
+            |_, shown: Option<(Bounds<Pixels>, f32)>, window, _| {
+                if let Some((bounds, alpha)) = shown {
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        px(DOT_SIZE / 2.),
+                        theme::accent().opacity(alpha),
+                        px(0.),
+                        gpui::transparent_black(),
+                        Default::default(),
+                    ));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .id("topbar")
             .relative()
@@ -307,8 +649,6 @@ impl TopBar {
             .pl(px(left_pad(chrome)))
             .pr(px(if buttons.is_some() { 0. } else if fit.chat_label { 20. } else { 12. }))
             .bg(theme::bg())
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .map(window_drag_area)
             .child(
                 div()
@@ -322,7 +662,13 @@ impl TopBar {
                     .on_click(|_, _, cx| nav::navigate(cx, NavRequest::Browse))
                     .child({
                         let icon = crate::app_icon::size(mark, mark);
-                        gpui::img(crate::app_icon::image()).w(icon.width).h(icon.height).flex_none()
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(icon.width)
+                            .h(icon.height)
+                            .child(gpui::img(crate::app_icon::image()).w(icon.width).h(icon.height).flex_none().when(frog::logo_hidden(), |i| i.opacity(0.)))
+                            .child(frog::mark(frog::Mark::Logo))
                     })
                     .when(fit.wordmark, |d| {
                         d.child(
@@ -335,24 +681,28 @@ impl TopBar {
                         )
                     }),
             )
-            .when(fit.separator && !searching, |d| d.child(div().w(theme::border_px()).h(px(18.)).bg(theme::border())))
             .when(!searching, |d| {
-                d.child(
+                d.child(if fit.nav_menu {
+                    self.pages_menu(a, cx)
+                } else {
                     div()
                         .id("topbar-nav")
+                        .relative()
                         .flex()
                         .items_center()
                         .min_w_0()
                         .flex_shrink_1()
                         .overflow_x_scroll()
                         .gap(px(fit.nav_gap))
-                        .child(link("nav-browse", "browse", a == ActivePage::Browse, NavRequest::Browse))
-                        .child(link("nav-following", "following", a == ActivePage::Following, NavRequest::Following))
-                        .child(link("nav-tv", "tv", a == ActivePage::Tv, NavRequest::Tv))
-                        .child(link("nav-history", "history", a == ActivePage::History, NavRequest::History))
-                        .when(self.watching, |d| d.child(link("nav-watching", "watching", a == ActivePage::Watch, NavRequest::ResumeWatch)))
-                        .child(link("nav-settings", "settings", false, NavRequest::Settings)),
-                )
+                        .child(link("nav-browse", "browse", 0, a == ActivePage::Browse, NavRequest::Browse))
+                        .child(link("nav-following", "following", 1, a == ActivePage::Following, NavRequest::Following))
+                        .child(link("nav-tv", "tv", 2, a == ActivePage::Tv, NavRequest::Tv))
+                        .child(link("nav-history", "history", 3, a == ActivePage::History, NavRequest::History))
+                        .when(self.watching, |d| d.child(link("nav-watching", "watching", 4, a == ActivePage::Watch, NavRequest::ResumeWatch)))
+                        .child(link("nav-settings", "settings", 5, false, NavRequest::Settings))
+                        .child(dot_overlay)
+                        .into_any_element()
+                })
                 .child(
                     widgets::mono(12.5)
                         .id("back")
@@ -398,8 +748,6 @@ impl TopBar {
                             .when_some(fit.search, |d, w| d.w(px(w)))
                             .when(searching, |d| d.w_full())
                             .h(px(26.))
-                            .border_b(theme::border_px())
-                            .border_color(if focused { theme::accent() } else { theme::border() })
                             .text_color(theme::text())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(div().text_color(if focused { theme::accent_ink() } else { theme::text_dim() }).child("/"))
@@ -462,6 +810,12 @@ impl TopBar {
     }
 }
 
+/// The "watching" link gives a little when the frog drops a stream on it.
+fn dip(link: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    let n = frog::link_dip();
+    link.top(px(2.6 * n)).when(n > 0.15, |d| d.text_color(theme::accent_ink()))
+}
+
 pub fn height() -> f32 {
     56.
 }
@@ -476,12 +830,12 @@ fn mark_height(chrome: Chrome) -> f32 {
 struct Fit {
     gap: f32,
     nav_gap: f32,
-    separator: bool,
     wordmark: bool,
     back_label: bool,
     search: Option<f32>,
     account_name: bool,
     chat_label: bool,
+    nav_menu: bool,
 }
 
 const fn tier(
@@ -493,8 +847,20 @@ const fn tier(
     account_name: bool,
     chat_label: bool,
 ) -> Fit {
-    Fit { gap, nav_gap, separator: gap > 16., wordmark, back_label, search, account_name, chat_label }
+    let _ = gap;
+    Fit { gap, nav_gap, wordmark, back_label, search, account_name, chat_label, nav_menu: false }
 }
+
+const NARROW_MENU: Fit = Fit {
+    gap: 8.,
+    nav_gap: 6.,
+    wordmark: false,
+    back_label: false,
+    search: None,
+    account_name: false,
+    chat_label: false,
+    nav_menu: true,
+};
 
 const FITS: [Fit; 9] = [
     tier(24., 20., true, true, Some(240.), true, true),
@@ -510,17 +876,20 @@ const FITS: [Fit; 9] = [
 
 impl Fit {
     fn pick(width: f32, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> Fit {
-        FITS.into_iter().find(|f| f.width(left, mark, right, account, watching) + 12. <= width).unwrap_or(FITS[FITS.len() - 1])
+        FITS.into_iter().find(|f| f.width(left, mark, right, account, watching) + 16. <= width).unwrap_or(NARROW_MENU)
     }
 
     fn width(&self, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> f32 {
         const MONO_12_5: f32 = 7.5;
         const MONO_14: f32 = MONO_12_5 * 14. / 12.5;
-        let nav = 32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. };
-        let mark_w = if self.chat_label { mark } else { mark.min(28.) };
+        let nav = if self.nav_menu {
+            5. * MONO_12_5 + 4. + 10.
+        } else {
+            32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. }
+        };
+        let mark_w = if self.chat_label { mark } else { f32::from(crate::app_icon::size(28., 28.).width) };
         let widths = [
             Some(mark_w + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
-            self.separator.then_some(1.),
             Some(nav),
             Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
             Some(self.search.unwrap_or(28.)),
@@ -535,7 +904,7 @@ impl Fit {
         let items = widths.iter().flatten();
         let count = items.clone().count() as f32;
         let end = if right > 0. { 0. } else if self.chat_label { 20. } else { 12. };
-        left + items.sum::<f32>() + self.gap * (count - 1.) + end
+        left + items.sum::<f32>() + self.gap * count + end
     }
 }
 
@@ -811,7 +1180,7 @@ mod tests {
 
     fn tier_of(width: f32, right: f32, account: Option<usize>, watching: bool) -> usize {
         let fit = Fit::pick(width, 3., 42., right, account, watching);
-        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label).unwrap()
+        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label && f.nav_menu == fit.nav_menu).unwrap_or(FITS.len())
     }
 
     #[test]
@@ -826,6 +1195,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_dot_glides_within_a_quarter_to_a_third_of_a_second() {
+        for distance in [30., 70., 120., 180.] {
+            let mut state = SpringState::default();
+            let mut elapsed = 0.;
+            while !DOT_SPRING.is_settled(state, distance, DOT_SETTLE) && elapsed < 1. {
+                state = DOT_SPRING.step(state, distance, 1. / 60.);
+                elapsed += 1. / 60.;
+            }
+            assert!(DOT_SPRING.is_settled(state, distance, DOT_SETTLE), "distance {distance} never settled");
+            assert!((0.21..=0.36).contains(&elapsed), "distance {distance} settled in {elapsed}s");
+        }
+    }
+
+    #[test]
+    fn a_mid_flight_dot_redirects_from_where_it_is() {
+        let mut state = SpringState::default();
+        for _ in 0..3 {
+            state = DOT_SPRING.step(state, 120., 1. / 60.);
+        }
+        let carried = state.position;
+        assert!(carried > 0. && carried < 120.);
+        let mut next = DOT_SPRING.step(state, -40., 1. / 60.);
+        assert!(
+            (next.position - carried).abs() < 12. && next.position < 60.,
+            "redirect should carry on from {carried} instead of jumping, got {}",
+            next.position
+        );
+        for _ in 0..30 {
+            next = DOT_SPRING.step(next, -40., 1. / 60.);
+        }
+        assert!(DOT_SPRING.is_settled(next, -40., 1.));
+    }
+
+    #[test]
+    fn narrow_widths_swap_the_page_links_for_a_menu() {
+        for (right, account, watching) in [(0., None, false), (0., Some(10), true), (138., None, false), (104., Some(10), true)] {
+            let fit = Fit::pick(440., 3.2, 41.56, right, account, watching);
+            assert!(fit.nav_menu, "440px with right={right} should use the pages menu");
+            let estimate = fit.width(3.2, 41.56, right, account, watching);
+            assert!(estimate + 16. <= 440., "pages menu estimate {estimate} should fit 440px");
+        }
+        assert!(!Fit::pick(900., 88., 51.94, 0., None, false).nav_menu);
     }
 
     #[test]

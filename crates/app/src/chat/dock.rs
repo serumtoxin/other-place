@@ -563,12 +563,13 @@ impl ChatDock {
                     .items_center()
                     .gap_1()
                     .h(px(26.))
-                    .px_2()
-                    .border_b(px(2.))
-                    .border_color(if active { theme::accent() } else { gpui::transparent_black() })
+                    .px_2p5()
+                    .rounded_full()
+                    .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
                     .text_color(if active { theme::text() } else { theme::text_muted() })
                     .cursor_pointer()
-                    .hover(|s| s.text_color(theme::text()))
+                    .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
+                    .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
                     .when(pinned, |d| {
                         let tip = playing.clone();
                         let name: gpui::SharedString = label.clone().into();
@@ -615,8 +616,6 @@ impl ChatDock {
             .p_1()
             .when(grip > 0., |d| d.pr(px(grip)))
             .bg(theme::chat_surface())
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
             .when(!overlay, |d| {
                 d.child(
@@ -833,6 +832,7 @@ impl ChatDock {
 impl Render for ChatDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chat = self.current_chat(cx);
+        let compact_empty = f32::from(window.viewport_size().width) < crate::root::chat_below_width();
         let in_tab = (self.selected == 0)
             .then(|| self.watching.as_ref().and_then(|w| w.in_tab.map(|id| (id, w.label.clone()))))
             .flatten()
@@ -856,22 +856,45 @@ impl Render for ChatDock {
                     })))
                     .into_any_element()
             }
-            None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .child(
-                    if self.selected == 0 {
-                        let text = "The room is quiet. This tab shows the chat of whatever you watch; use + to drop into any channel's chat.";
-                        widgets::empty_state_with(widgets::ink::off_air(110.), text)
-                    } else {
-                        widgets::empty_state("Loading…")
-                    }
-                    .w_full(),
-                )
-                .into_any_element(),
+            None => {
+                let quiet = if compact_empty {
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(widgets::ink::off_air(76.))
+                        .child(widgets::display_text("The room is quiet.", 18.).text_center().text_color(theme::text_muted()))
+                        .child(
+                            widgets::mono(11.)
+                                .max_w(px(300.))
+                                .line_height(px(16.))
+                                .text_center()
+                                .text_color(theme::text_dim())
+                                .child("This tab shows the chat of whatever you watch; use + to drop into any channel's chat."),
+                        )
+                        .into_any_element()
+                } else {
+                    let text = "The room is quiet. This tab shows the chat of whatever you watch; use + to drop into any channel's chat.";
+                    widgets::empty_state_with(widgets::ink::off_air(110.), text).w_full().into_any_element()
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(compact_empty, |d| d.p_3())
+                    .when(!compact_empty, |d| d.p_6())
+                    .child(
+                        if self.selected == 0 {
+                            quiet
+                        } else {
+                            widgets::empty_state("Loading…").w_full().into_any_element()
+                        }
+                    )
+                    .into_any_element()
+            }
         };
         let bare = theme::chat_chrome_hidden();
         let tab_bar = (!bare).then(|| self.render_tab_bar(window, cx));

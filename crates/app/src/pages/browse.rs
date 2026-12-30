@@ -1,20 +1,19 @@
 use gpui::{
-    AppContext, AsyncApp, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div,
-    prelude::*, px,
+    AppContext, AsyncApp, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, ScrollHandle, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window,
+    div, prelude::*, px,
 };
 use twitch::gql::{Game, StreamCard};
 
 use super::cards::{self, StreamerMenu, category_card, stream_card};
-use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
 use crate::search::{self, LoadPhase, SearchOutcome, SearchStatus};
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
-use crate::widgets::input::{InputEvent, TextInput, text_field};
-use crate::widgets::{self, ButtonStyle, button};
+use crate::widgets::input::{InputEvent, TextInput};
+use crate::widgets::{self, ButtonStyle};
 
 pub fn watch_info(s: &StreamCard) -> WatchInfo {
     WatchInfo {
@@ -79,6 +78,10 @@ pub struct BrowsePage {
     search_query: String,
     search_task: Option<Task<()>>,
     menu: Option<StreamerMenu>,
+    scroll: ScrollHandle,
+    grid_cols: usize,
+    card_focus: Vec<FocusHandle>,
+    card_subs: Vec<Subscription>,
     _search_sub: Subscription,
 }
 
@@ -105,7 +108,29 @@ impl BrowsePage {
             search_query: String::new(),
             search_task: None,
             menu: None,
+            scroll: ScrollHandle::new(),
+            grid_cols: 3,
+            card_focus: Vec::new(),
+            card_subs: Vec::new(),
             _search_sub: sub,
+        }
+    }
+
+    fn ensure_card_focus(&mut self, window: &mut Window, cx: &mut Context<Self>, count: usize) {
+        while self.card_focus.len() < count {
+            let ix = self.card_focus.len();
+            let handle = cx.focus_handle().tab_stop(true);
+            let focus = cx.on_focus(&handle, window, move |this, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let row = ix / this.grid_cols.max(1);
+                    this.scroll.scroll_to_item(row + 1);
+                }
+                cx.notify();
+            });
+            let blur = cx.on_blur(&handle, window, move |_, _, cx| cx.notify());
+            self.card_focus.push(handle);
+            self.card_subs.push(focus);
+            self.card_subs.push(blur);
         }
     }
 
@@ -197,6 +222,7 @@ impl BrowsePage {
             },
             LoadPhase::Ready => None,
         };
+        let focused = self.search.read(cx).is_focused(window);
         div()
             .flex()
             .flex_col()
@@ -209,11 +235,19 @@ impl BrowsePage {
                     .w(px(cards::fit_column(360.)))
                     .px_3()
                     .h(px(34.))
-                    .border(theme::border_px())
-                    .border_color(theme::border())
-                    .bg(theme::surface())
+                    .rounded_full()
+                    .bg(theme::well())
+                    .when(focused, |d| d.shadow(theme::focus_ring()))
                     .child(widgets::icon("search").size(px(13.)).text_color(theme::text_dim()))
-                    .child(text_field(&self.search, window, cx).flex_1().h(px(28.)).font_family(theme::mono_font()).text_size(px(12.5))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(theme::mono_font())
+                            .text_size(px(12.5))
+                            .text_color(theme::text())
+                            .child(self.search.clone()),
+                    ),
             )
             .when_some(note, |d, n| {
                 let mut row = div()
@@ -238,24 +272,164 @@ impl BrowsePage {
                 list.into_iter().enumerate().map(|(i, g)| category_card(("dir-game", i), g.name, g.box_art, g.viewers)),
             ))
     }
+
+    fn live_page(
+        &mut self,
+        streams: &[StreamCard],
+        phase: LoadPhase,
+        switch: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let cw = cards::column_width();
+        let cols = cards::live_columns(cw);
+        self.grid_cols = cols;
+        let tile_w = cards::live_tile_width(cw, cols);
+        let total: u64 = streams.iter().map(|s| s.viewers).sum();
+        let subtitle = match phase {
+            LoadPhase::Ready => format!("{} live streams · {} viewers", streams.len(), widgets::format_count(total)),
+            LoadPhase::Loading => "loading…".to_string(),
+            LoadPhase::Failed => "couldn't load live streams".to_string(),
+            LoadPhase::Empty => "nothing live right now".to_string(),
+        };
+        let title_size = cards::heading_size(46.).min((cw * 0.26).max(18.));
+        let app_state = self.app_state.clone();
+        let refresh = widgets::mono(12.)
+            .id("refresh-browse")
+            .flex()
+            .items_center()
+            .px(px(8.))
+            .py(px(4.))
+            .mx(px(-8.))
+            .rounded_full()
+            .cursor_pointer()
+            .text_color(theme::text_muted())
+            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+            .child("↻ refresh")
+            .on_click(move |_, _, cx| {
+                app_state.update(cx, |s, cx| s.refresh_popular(cx));
+                crate::images::refresh_live_previews(cx);
+            });
+        let narrow = cw < 240.;
+        let switch = switch.when(narrow, |d| d.w_full());
+        let header = div()
+            .w(px(cw))
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x_6()
+            .gap_y_3()
+            .when(narrow, |d| d.flex_col().gap_y_2())
+            .pt(px(16.))
+            .pb(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_5()
+                    .gap_y_2()
+                    .when(narrow, |d| d.w_full())
+                    .child(widgets::display_text("Browse", title_size).whitespace_nowrap().text_color(theme::text()))
+                    .child(switch),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_4()
+                    .gap_y_2()
+                    .when(narrow, |d| d.w_full())
+                    .child(
+                        widgets::mono(if narrow { 11.5 } else { 12.5 })
+                            .when(narrow, |d| d.w_full())
+                            .text_color(theme::text_muted())
+                            .child(subtitle),
+                    )
+                    .child(refresh),
+            );
+        let mut children: Vec<gpui::AnyElement> = vec![header.into_any_element()];
+        if streams.is_empty() {
+            let state = if phase == LoadPhase::Failed {
+                let retry_state = self.app_state.clone();
+                live_notice(cw)
+                    .child(widgets::empty_state("Couldn't load live streams. Check your connection and try again.").child(
+                        widgets::button("browse-load-retry", "try again", ButtonStyle::Primary, move |_, _, cx| {
+                            retry_state.update(cx, |s, cx| s.refresh_popular(cx));
+                            crate::images::refresh_live_previews(cx);
+                        }),
+                    ))
+                    .into_any_element()
+            } else if phase == LoadPhase::Empty {
+                live_notice(cw).child(widgets::empty_state("Nothing live right now. Try refreshing in a moment.")).into_any_element()
+            } else {
+                live_notice(cw).child(widgets::empty_state("Looking for live streams…")).into_any_element()
+            };
+            children.push(state);
+            return cards::page_scrolled("browse-page", &self.scroll, children);
+        }
+        self.ensure_card_focus(window, cx, streams.len());
+        let page = cx.entity();
+        for (row_ix, chunk) in streams.chunks(cols).enumerate() {
+            let last = (row_ix + 1) * cols >= streams.len();
+            let mut row = div()
+                .w(px(cw))
+                .flex_none()
+                .flex()
+                .items_start()
+                .gap_x(px(cards::LIVE_GAP_X))
+                .pt(px(cards::LIVE_WASH))
+                .pb(px(if last { 48. } else { cards::LIVE_GAP_Y - cards::LIVE_WASH }));
+            for (col_ix, s) in chunk.iter().enumerate() {
+                let ix = row_ix * cols + col_ix;
+                let focus = self.card_focus.get(ix).cloned();
+                let focused = focus.as_ref().is_some_and(|f| f.is_focused(window) && window.last_input_was_keyboard());
+                let card_s = s.clone();
+                let page = page.clone();
+                row = row.child(
+                    cards::live_stream_card(ix, watch_info(s), s.viewers, tile_w, focus, focused).on_mouse_down(
+                        MouseButton::Right,
+                        move |ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let menu = stream_menu(ev.position, &card_s);
+                            page.update(cx, |p, cx| {
+                                p.menu = Some(menu);
+                                cx.notify();
+                            });
+                        },
+                    ),
+                );
+            }
+            children.push(row.into_any_element());
+        }
+        cards::page_scrolled("browse-page", &self.scroll, children)
+    }
+}
+
+fn live_notice(cw: f32) -> Div {
+    div().w(px(cw)).flex_none().flex().flex_col().items_center().pb(px(48.))
 }
 
 impl Render for BrowsePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.app_state.read(cx);
         let streams = state.popular.clone();
-        let games = state.top_games.clone();
         let popular_loading = state.popular_loading;
         let popular_error = state.popular_error;
-        let app_state = self.app_state.clone();
         let this = cx.entity();
         let switch = widgets::tabs(
             "browse-view",
             vec![(BrowseView::Live, "live now".into()), (BrowseView::Categories, "categories".into())],
             self.view,
             move |v, _, cx| this.update(cx, |p, cx| p.show(v, cx)),
+            window,
+            cx,
         );
-        let body = if self.view == BrowseView::Categories {
+        let phase = search::load_phase(!streams.is_empty(), popular_loading, popular_error);
+        let page = if self.view == BrowseView::Categories {
             let games_count = self.games.len();
             let subtitle = match search::load_phase(games_count > 0, self.games_loading, self.games_error) {
                 LoadPhase::Ready => format!("{games_count} top categories"),
@@ -263,37 +437,28 @@ impl Render for BrowsePage {
                 LoadPhase::Failed => "couldn't load categories".to_string(),
                 LoadPhase::Empty => "no categories yet".to_string(),
             };
-            cards::content()
+            let body = cards::content()
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .pb_8()
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
                         .child(widgets::display_text("Categories", cards::heading_size(46.)).text_color(theme::text()))
                         .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
                         .child(div().flex().pt_2().child(switch)),
                 )
-                .child(self.categories(window, cx))
+                .child(self.categories(window, cx));
+            cards::page("browse-page", body)
         } else {
-            let page = cx.entity();
-            let phase = search::load_phase(!streams.is_empty(), popular_loading, popular_error);
-            editorial(&streams, &games, phase, app_state, switch, move |m, cx| {
-                page.update(cx, |p, cx| {
-                    p.menu = Some(m);
-                    cx.notify();
-                });
-            })
+            self.live_page(&streams, phase, switch, window, cx)
         };
-        let page = cx.entity();
+        let page_entity = cx.entity();
         let menu = self.menu.clone().map(|m| {
             cards::render_streamer_menu(
                 "browse-streamer-menu",
                 m,
                 move |cx| {
-                    page.update(cx, |p, cx| {
+                    page_entity.update(cx, |p, cx| {
                         p.menu = None;
                         cx.notify();
                     });
@@ -301,7 +466,7 @@ impl Render for BrowsePage {
                 cx,
             )
         });
-        cards::page("browse-page", body).children(menu)
+        page.children(menu)
     }
 }
 
@@ -449,257 +614,4 @@ impl Render for CategoryPage {
         });
         cards::page("category-page", body).children(menu)
     }
-}
-
-fn editorial(
-    streams: &[StreamCard],
-    games: &[Game],
-    phase: LoadPhase,
-    app_state: Entity<AppState>,
-    switch: gpui::Stateful<gpui::Div>,
-    on_menu: impl Fn(StreamerMenu, &mut gpui::App) + 'static,
-) -> gpui::Div {
-    let on_menu: MenuCallback = std::rc::Rc::new(on_menu);
-    let total: u64 = streams.iter().map(|s| s.viewers).sum();
-    let retry_state = app_state.clone();
-    let subtitle = match phase {
-        LoadPhase::Ready => format!("{} live streams · {} viewers", streams.len(), widgets::format_count(total)),
-        LoadPhase::Loading => "loading…".to_string(),
-        LoadPhase::Failed => "couldn't load live streams".to_string(),
-        LoadPhase::Empty => "nothing live right now".to_string(),
-    };
-    let mut body = cards::content().child(
-        div()
-            .flex()
-            .items_end()
-            .gap_6()
-            .pb_8()
-            .border_b(theme::border_px())
-            .border_color(theme::border())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .gap_3()
-                    .child(widgets::display_text("Browse", cards::heading_size(46.)).text_color(theme::text()))
-                    .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
-                    .child(div().flex().pt_2().child(switch)),
-            )
-            .child(div().flex_1())
-            .child(
-                widgets::mono(12.)
-                    .id("refresh-browse")
-                    .cursor_pointer()
-                    .text_color(theme::text_muted())
-                    .hover(|s| s.text_color(theme::text()))
-                    .child("↻ refresh")
-                    .on_click(move |_, _, cx| {
-                        app_state.update(cx, |s, cx| s.refresh_popular(cx));
-                        crate::images::refresh_live_previews(cx);
-                    }),
-            ),
-    );
-    if streams.is_empty() {
-        if phase == LoadPhase::Failed {
-            return body.child(
-                widgets::empty_state("Couldn't load live streams. Check your connection and try again.").child(
-                    widgets::button("browse-load-retry", "try again", ButtonStyle::Primary, move |_, _, cx| {
-                        retry_state.update(cx, |s, cx| s.refresh_popular(cx));
-                        crate::images::refresh_live_previews(cx);
-                    }),
-                ),
-            );
-        }
-        if phase == LoadPhase::Empty {
-            return body.child(widgets::empty_state("Nothing live right now. Try refreshing in a moment."));
-        }
-        return body;
-    }
-
-    let top = &streams[0];
-    let info = watch_info(top);
-    let watch = info.clone();
-    let profile = top.login.clone();
-    let game = top.game.clone();
-    let hero_s = top.clone();
-    let hero_menu = on_menu.clone();
-    let plate_w = cards::fit_column(460.);
-    body = body.child(
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_10()
-            .child(
-                div()
-                    .id("hero")
-                    .relative()
-                    .flex_none()
-                    .w(px(plate_w))
-                    .h(px(plate_w * 9. / 16.))
-                    .rounded(theme::radius_md())
-                    .overflow_hidden()
-                    .border(theme::border_px())
-                    .border_color(theme::border())
-                    .cursor_pointer()
-                    .child(widgets::framed_img(top.thumbnail.replace("440x248", "1280x720"), theme::radius_md(), theme::border_w()))
-                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        hero_menu(stream_menu(ev.position, &hero_s), cx);
-                    })
-                    .map(|d| nav::middle_click_new_tab(d, info.clone()))
-                    .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone()))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(cards::fit_column(270.)))
-                    .gap_4()
-                    .child(widgets::section_title("featured"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(6.)).rounded_full().bg(theme::live()))
-                            .child(widgets::mono(11.).text_color(theme::text_muted()).child(format!("LIVE · {} · {}", widgets::format_count(top.viewers), widgets::uptime(&top.started_at)))),
-                    )
-                    .child(widgets::display_name(&top.display_name, 40.).text_color(theme::text()))
-                    .child(widgets::fit_text("hero-title", top.title.clone(), 3).font_family(theme::mono_font()).text_size(px(13.)).line_height(px(20.)).text_color(theme::text_muted()))
-                    .child(
-                        widgets::mono(12.)
-                            .id("hero-game")
-                            .cursor_pointer()
-                            .text_color(theme::text_dim())
-                            .hover(|s| s.text_color(theme::text()))
-                            .child(format!("in {} →", game.to_lowercase()))
-                            .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(game.clone()))),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_5()
-                            .child(button("hero-watch", "watch now", ButtonStyle::Primary, move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone()))))
-                            .child(
-                                widgets::mono(12.5)
-                                    .id("hero-profile")
-                                    .cursor_pointer()
-                                    .text_color(theme::text_muted())
-                                    .hover(|s| s.text_color(theme::text()).underline())
-                                    .child("channel")
-                                    .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(profile.clone()))),
-                            ),
-                    ),
-            ),
-    );
-
-    let next: Vec<&StreamCard> = streams.iter().skip(1).take(8).collect();
-    let roomy = cards::column_width() >= 600.;
-    body = body.child(
-        div()
-            .flex()
-            .flex_col()
-            .child(div().pb_3().child(widgets::section_title("drop in next")))
-            .children(next.into_iter().enumerate().map(|(i, s)| {
-                let info = watch_info(s);
-                let row_s = s.clone();
-                let row_menu = on_menu.clone();
-                div()
-                    .id(("next", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(if roomy { 20. } else { 12. }))
-                    .py_3()
-                    .border_b(theme::border_px())
-                    .border_color(theme::border())
-                    .cursor_pointer()
-                    .group("next-row")
-                    .hover(|st| st.bg(theme::surface_2()))
-                    .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 2)))
-                    .child(
-                        div()
-                            .w(px(112.))
-                            .h(px(63.))
-                            .flex_none()
-                            .rounded(theme::radius_sm())
-                            .overflow_hidden()
-                            .border(theme::border_px())
-                            .border_color(theme::border())
-                            .group_hover("next-row", |st| st.border_color(theme::text()))
-                            .child(widgets::framed_img(s.thumbnail.clone(), theme::radius_sm(), theme::border_w())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(widgets::display_name(&s.display_name, 19.).text_color(theme::text()))
-                            .child(widgets::fit_text("title", s.title.clone(), 1).font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_muted())),
-                    )
-                    .when(roomy, |d| d.child(widgets::fit_text("game", s.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(11.)).w(px(180.)).flex_none().text_color(theme::text_dim())))
-                    .child(widgets::mono(11.5).w(px(70.)).flex_none().flex().justify_end().text_color(theme::text_muted()).child(widgets::format_count(s.viewers)))
-                    .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        row_menu(stream_menu(ev.position, &row_s), cx);
-                    })
-                    .map(|d| nav::middle_click_new_tab(d, info.clone()))
-                    .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
-            })),
-    );
-
-    if !games.is_empty() {
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .child(div().pb_3().child(widgets::section_title("categories")))
-                .child(div().flex().flex_wrap().gap_x_10().children(games.iter().take(16).enumerate().map(|(i, g)| {
-                    let name = g.name.clone();
-                    div()
-                        .id(("game", i))
-                        .w(px(cards::fit_column(460.)))
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .py_2()
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
-                        .cursor_pointer()
-                        .hover(|st| st.bg(theme::surface_2()))
-                        .child(widgets::mono(11.).w(px(22.)).flex_none().text_color(theme::text_dim()).child(format!("{:02}", i + 1)))
-                        .child(
-                            div()
-                                .w(px(30.))
-                                .h(px(40.))
-                                .flex_none()
-                                .rounded(px(2.))
-                                .overflow_hidden()
-                                .border(theme::border_px())
-                                .border_color(theme::border())
-                                .child(widgets::framed_img(g.box_art.clone(), px(2.), theme::border_w())),
-                        )
-                        .child(widgets::fit_text("category", g.name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(13.)).flex_1().min_w_0().text_color(theme::text()))
-                        .child(widgets::mono(11.).flex_none().text_color(theme::text_muted()).child(widgets::format_count(g.viewers)))
-                        .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Category(name.clone())))
-                }))),
-        );
-    }
-
-    if streams.len() > 9 {
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(widgets::section_title("more rooms, open now"))
-                .child(stream_grid("browse-grid", &streams[9..], move |m, cx| on_menu(m, cx))),
-        );
-    }
-    body
 }

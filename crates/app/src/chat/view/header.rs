@@ -111,8 +111,6 @@ impl ChatView {
             .px_3()
             .flex_none()
             .bg(theme::chat_surface())
-            .border_b(theme::border_px())
-            .border_color(theme::border())
             .child(
                 div()
                     .id("chat-status")
@@ -147,12 +145,10 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .gap_0p5()
-                    .px_1()
+                    .px_1p5()
                     .h(px(20.))
-                    .rounded(theme::radius_sm())
-                    .border(theme::border_px())
-                    .border_color(theme::border())
-                    .bg(theme::surface_2())
+                    .rounded_full()
+                    .bg(theme::hover())
                     .child(icon(icon_name).size_3().text_color(theme::text()))
                     .when(!label.is_empty(), |d| {
                         d.child(mono(10.).text_color(theme::text()).child(label))
@@ -172,8 +168,6 @@ impl ChatView {
                                 cx.notify();
                             }),
                         )
-                        .border_color(theme::border())
-                        .hover(|s| s.bg(theme::surface_2()).border_color(theme::accent()))
                         .tooltip(|_, cx| Tooltip::view("Show the pinned message", cx)),
                     )
                 },
@@ -191,9 +185,6 @@ impl ChatView {
                 .gap_2()
                 .px_2()
                 .py_1p5()
-                .bg(theme::surface_2())
-                .border_b(theme::border_px())
-                .border_color(theme::border())
                 .child(icon("search").size_3p5().text_color(theme::accent_ink()))
                 .child(text_field(&s.input, window, cx).flex_1().h(px(28.)).px_2())
                 .child(mono(11.).text_color(theme::text_muted()).child(format!("{count}")))
@@ -247,9 +238,7 @@ impl ChatView {
                 .mt_2()
                 .mb_1()
                 .rounded(theme::radius_md())
-                .border(theme::border_px())
-                .border_color(theme::border())
-                .bg(theme::bg())
+                .bg(theme::surface_2())
                 .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                     if this.line_shared.has_selection() {
                         this.line_shared.clear_selection();
@@ -320,12 +309,10 @@ impl ChatView {
                                 .items_center()
                                 .gap_1()
                                 .px_2()
-                                .h(px(20.))
+                                .h(px(22.))
                                 .cursor_pointer()
-                                .border_t(theme::border_px())
-                                .border_color(theme::border())
                                 .text_color(theme::accent_ink())
-                                .hover(|s| s.bg(theme::surface_2()))
+                                .hover(|s| s.bg(theme::hover()))
                                 .child(if expanded { "show less ↑" } else { "… read the rest ↓" })
                                 .on_click(toggle),
                         )

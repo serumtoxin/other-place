@@ -1,8 +1,11 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
-    AnyView, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
+    AnyView, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Render, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
 };
 
+use crate::frog;
 use crate::nav::{self, NavRequest};
 use crate::pages::browse::{BrowsePage, CategoryPage};
 use crate::pages::following::FollowingPage;
@@ -17,7 +20,7 @@ use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
 
-actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical]);
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical, FocusNextStop, FocusPrevStop]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -32,6 +35,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
         crate::key_binding("secondary-k", TogglePalette, None, cx),
         KeyBinding::new("v", ToggleVertical, Some("Root && !TextInput")),
+        KeyBinding::new("tab", FocusNextStop, Some("Root && !TextInput")),
+        KeyBinding::new("shift-tab", FocusPrevStop, Some("Root && !TextInput")),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -64,6 +69,29 @@ pub struct Root {
     profile: Option<Entity<ProfilePage>>,
     watch: Entity<WatchPage>,
     palette: Entity<crate::palette::Palette>,
+    page_fade: Option<PageFade>,
+    opened_from: Option<Route>,
+}
+
+const PAGE_FADE_MS: f32 = 130.;
+const PAGE_FADE_LEAD_MS: u64 = 10;
+
+#[derive(Clone, Copy)]
+struct PageFade {
+    from: f32,
+    start: Instant,
+    ms: f32,
+}
+
+impl PageFade {
+    fn alpha(&self, now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() * 1000. / self.ms).clamp(0., 1.);
+        self.from + (1. - self.from) * (1. - (1. - t).powi(3))
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start).as_secs_f32() * 1000. >= self.ms
+    }
 }
 
 fn debug_open_request(target: &str) -> Option<NavRequest> {
@@ -180,12 +208,41 @@ impl Root {
             settings: cx.new(|cx| SettingsPage::new(window, cx)),
             profile: None,
             watch,
+            page_fade: None,
+            opened_from: None,
         }
+    }
+
+    fn set_settings_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_open == open {
+            return;
+        }
+        self.settings_open = open;
+        self.topbar.update(cx, |t, cx| {
+            t.settings_open = open;
+            cx.notify();
+        });
+        cx.notify();
     }
 
     fn set_route(&mut self, route: Route, push: bool, window: &mut Window, cx: &mut Context<Self>) {
         if route == self.route {
             return;
+        }
+        let fade = !matches!(self.route, Route::Watch | Route::Tv) && !matches!(route, Route::Watch | Route::Tv);
+        if fade && !cx.reduce_motion() {
+            let now = Instant::now();
+            let from = match self.page_fade {
+                Some(prev) if !prev.done(now) => prev.alpha(now),
+                _ => 0.,
+            };
+            self.page_fade = Some(PageFade {
+                from,
+                start: now - Duration::from_millis(PAGE_FADE_LEAD_MS),
+                ms: PAGE_FADE_MS,
+            });
+        } else {
+            self.page_fade = None;
         }
         if self.route == Route::Tv && route != Route::Tv {
             self.tv.update(cx, |t, cx| t.leave(cx));
@@ -200,6 +257,7 @@ impl Root {
             self.tv.update(cx, |t, cx| t.start(window, cx));
         }
         if self.route == Route::Watch && route != Route::Watch {
+            self.frog_leaves(&route, cx);
             if self.watch.read(cx).in_pip() {
                 self.watch.update(cx, |w, cx| {
                     if w.theater {
@@ -252,6 +310,67 @@ impl Root {
         cx.notify();
     }
 
+    fn watch_floats(&self, cx: &App) -> bool {
+        let w = self.watch.read(cx);
+        w.fullscreen || w.theater || w.in_pip()
+    }
+
+    /// Shows the player and starts the stream at once; the frog plays on top meanwhile.
+    fn enter_watch(
+        &mut self,
+        info: Option<WatchInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut WatchPage, &mut Window, &mut Context<WatchPage>),
+    ) {
+        let from = self.route.clone();
+        let from_watch = from == Route::Watch;
+        let animate = !cx.reduce_motion() && !self.settings_open && from != Route::Tv && !self.watch_floats(cx);
+        let prev = self.watch.read(cx).current_frame(cx);
+        self.set_route(Route::Watch, true, window, cx);
+        self.watch.update(cx, |w, cx| start(w, window, cx));
+        let watch = self.watch.read(cx);
+        if from_watch && watch.current_frame(cx).is_some() {
+            return;
+        }
+        match watch.shown_stream(cx).filter(|_| animate) {
+            Some((key, thumbnail)) => {
+                if frog::open(frog::Opening { info, key, thumbnail, from_watch, prev }) {
+                    self.opened_from = Some(from);
+                }
+            }
+            None => frog::cancel(),
+        }
+    }
+
+    /// Call while the player still has its picture.
+    fn frog_leaves(&self, to: &Route, cx: &App) {
+        match self.watch.read(cx).shown_stream(cx) {
+            Some((key, thumbnail)) if !cx.reduce_motion() && *to != Route::Tv && !self.watch_floats(cx) => {
+                frog::back(key, thumbnail, self.watch.read(cx).current_frame(cx));
+            }
+            _ => frog::cancel(),
+        }
+    }
+
+    fn page_view(&self, route: &Route) -> AnyView {
+        match route {
+            Route::Browse => self.browse.clone().into(),
+            Route::Category(_) => match &self.category {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Following => self.following.clone().into(),
+            Route::Tv => self.tv.clone().into(),
+            Route::History => self.history.clone().into(),
+            Route::Profile(_) => match &self.profile {
+                Some(p) => p.clone().into(),
+                None => self.browse.clone().into(),
+            },
+            Route::Watch => self.watch.clone().into(),
+        }
+    }
+
     fn navigate(&mut self, req: NavRequest, window: &mut Window, cx: &mut Context<Self>) {
         match req {
             NavRequest::Browse => self.set_route(Route::Browse, true, window, cx),
@@ -266,21 +385,17 @@ impl Root {
             NavRequest::ToggleVertical => self.toggle_vertical(window, cx),
             NavRequest::History => self.set_route(Route::History, true, window, cx),
             NavRequest::Settings => {
-                self.settings_open = !self.settings_open;
-                cx.notify();
+                self.set_settings_open(!self.settings_open, cx);
             }
             NavRequest::Profile(login) => self.set_route(Route::Profile(login.to_lowercase()), true, window, cx),
             NavRequest::Watch(info) => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.open(info, window, cx));
+                self.enter_watch(Some(info.clone()), window, cx, |w, window, cx| w.open(info, window, cx));
             }
             NavRequest::WatchInNewTab(info) => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.open_in_new_tab(info, window, cx));
+                self.enter_watch(Some(info.clone()), window, cx, |w, window, cx| w.open_in_new_tab(info, window, cx));
             }
             NavRequest::ResumeWatch => {
-                self.set_route(Route::Watch, true, window, cx);
-                self.watch.update(cx, |w, cx| w.resume(window, cx));
+                self.enter_watch(None, window, cx, |w, window, cx| w.resume(window, cx));
             }
             NavRequest::AddStream(login) => {
                 if self.route == Route::Watch || self.watch.read(cx).in_pip() {
@@ -349,28 +464,17 @@ impl Root {
     }
 }
 
-fn page_turn(route: &Route) -> Option<impl IntoElement> {
-    if matches!(route, Route::Watch | Route::Tv) {
-        return None;
-    }
-    use gpui::AnimationExt as _;
-    let id = gpui::ElementId::Name(format!("page-turn-{route:?}").into());
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .bg(theme::bg())
-            .with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(280)), |el, t| {
-                el.opacity((1. - t).powi(2))
-            }),
-    )
-}
-
 const PAGE_MIN: f32 = 440.0;
 const CHAT_MIN: f32 = 240.0;
 const PAGE_MIN_H: f32 = 220.0;
 const CHAT_MIN_H: f32 = 160.0;
 const CHAT_GRIP: f32 = 4.0;
+
+/// Width below which the page and the narrowest chat column no longer fit
+/// side by side next to the folded channel rail.
+pub(crate) fn chat_below_width() -> f32 {
+    crate::sidebar::width(true) + PAGE_MIN + CHAT_MIN + CHAT_GRIP
+}
 
 #[derive(Debug, PartialEq)]
 struct Columns {
@@ -450,25 +554,39 @@ impl Render for Root {
             let dock = crate::chat::dock::ChatDock::global(cx);
             cx.defer(move |cx| dock.update(cx, |d, cx| d.refresh_chats(cx)));
         }
-        let content: AnyView = match &self.route {
-            Route::Browse => self.browse.clone().into(),
-            Route::Category(_) => match &self.category {
-                Some(p) => p.clone().into(),
-                None => self.browse.clone().into(),
-            },
-            Route::Following => self.following.clone().into(),
-            Route::Tv => self.tv.clone().into(),
-            Route::History => self.history.clone().into(),
-            Route::Profile(_) => match &self.profile {
-                Some(p) => p.clone().into(),
-                None => self.browse.clone().into(),
-            },
-            Route::Watch => self.watch.clone().into(),
+        let content = self.page_view(&self.route);
+        let frog = if frog::active() {
+            let watch = self.watch.read(cx);
+            let now = frog::Now {
+                watching: self.route == Route::Watch,
+                key: watch.shown_stream(cx).map(|(key, _)| key),
+                arrival: watch.arrival(cx),
+                blocked: fullscreen || self.settings_open || self.palette.read(cx).open || cx.reduce_motion(),
+            };
+            frog::tick(now, window, cx)
+        } else {
+            frog::Frames::default()
         };
-        let content = if self.route == Route::Watch || self.route == Route::Tv {
+        let fade_now = Instant::now();
+        let page_alpha = if let Some(fade) = self.page_fade {
+            if cx.reduce_motion() || fade.done(fade_now) {
+                self.page_fade = None;
+                1.
+            } else {
+                window.request_animation_frame();
+                fade.alpha(fade_now)
+            }
+        } else {
+            1.
+        };
+        let content: gpui::AnyElement = if self.route == Route::Watch || self.route == Route::Tv {
             content.into_any_element()
         } else {
-            content.cached(StyleRefinement::default().size_full()).into_any_element()
+            div()
+                .size_full()
+                .opacity(page_alpha)
+                .child(content.cached(StyleRefinement::default().size_full()))
+                .into_any_element()
         };
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -497,6 +615,24 @@ impl Render for Root {
             0.
         };
         crate::pages::cards::set_page_width(page_width);
+        let (page_x, page_y) = (if list_shown { sidebar_width } else { 0. }, if fullscreen { 0. } else { crate::topbar::height() });
+        let covering = frog.cover.zip(self.opened_from.as_ref()).map(|(old, route)| {
+            let page = self.page_view(route).cached(StyleRefinement::default().size_full());
+            div().absolute().inset_0().bg(theme::bg()).occlude().child(
+                div()
+                    .absolute()
+                    .left(px(old.x - page_x))
+                    .top(px(old.y - page_y))
+                    .w(px(old.w))
+                    .h(px(old.h))
+                    .child(frog::kept(page, old.w, page_width))
+                    .child(div().absolute().inset_0().occlude()),
+            )
+        });
+        let left_strip = frog.strip.map(|at| {
+            let strip = self.watch.update(cx, |w, cx| w.left_strip(window, cx));
+            div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).child(strip)
+        });
         if self.sidebar.read(cx).squeezed != squeezed {
             self.sidebar.update(cx, |s, cx| {
                 s.squeezed = squeezed;
@@ -520,8 +656,7 @@ impl Render for Root {
                             .cursor(gpui::CursorStyle::ResizeUpDown)
                             .flex()
                             .items_center()
-                            .child(div().h(theme::border_px()).w_full().bg(theme::border()))
-                            .hover(|s| s.bg(theme::surface_2()))
+                            .hover(|s| s.bg(theme::hover()))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                                 if ev.click_count >= 2 {
                                     this.resizing_chat = false;
@@ -546,8 +681,7 @@ impl Render for Root {
                             .cursor(gpui::CursorStyle::ResizeLeftRight)
                             .flex()
                             .justify_center()
-                            .child(div().w(theme::border_px()).h_full().bg(theme::border()))
-                            .hover(|s| s.bg(theme::surface_2()))
+                            .hover(|s| s.bg(theme::hover()))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 this.resizing_chat = true;
                                 cx.notify();
@@ -568,8 +702,7 @@ impl Render for Root {
                 .occlude()
                 .capture_any_mouse_down(|ev, _, _| crate::clicks::record(ev))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_open = false;
-                    cx.notify();
+                    this.set_settings_open(false, cx);
                 }))
                 .child(
                     div()
@@ -601,16 +734,15 @@ impl Render for Root {
                         .w(gpui::relative(if vw < theme::breakpoint::WIDE { 0.94 } else { 0.8 }))
                         .max_w(px(1180.))
                         .h(gpui::relative(0.88))
+                        .rounded(theme::radius_md())
                         .bg(theme::bg())
-                        .border(theme::border_px())
-                        .border_color(theme::border())
+                        .shadow(theme::popover_shadow())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(AnyView::from(self.settings.clone()).cached(StyleRefinement::default().size_full()))
                         .child(
                             div().absolute().top_3().right_3().child(
                                 crate::widgets::icon_button("close-settings", "x", cx.listener(|this, _, _, cx| {
-                                    this.settings_open = false;
-                                    cx.notify();
+                                    this.set_settings_open(false, cx);
                                 }))
                                 .tooltip(|_, cx| crate::widgets::Tooltip::view("Close (Esc)", cx)),
                             ),
@@ -625,30 +757,34 @@ impl Render for Root {
             .key_context("Root")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(|this, _: &FocusNextStop, window, cx| {
+                window.focus_next(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrevStop, window, cx| {
+                window.focus_prev(cx);
+                this.sidebar.update(cx, |s, cx| s.reveal_focus(window, cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.settings_open = true;
-                cx.notify();
+                this.set_settings_open(true, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseSettings, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
-                    cx.notify();
+                    this.set_settings_open(false, cx);
                 } else {
                     cx.propagate();
                 }
             }))
             .capture_action(cx.listener(|this, _: &crate::player_view::ExitFullscreen, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
+                    this.set_settings_open(false, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .capture_action(cx.listener(|this, _: &crate::widgets::input::Escape, _, cx| {
                 if this.settings_open {
-                    this.settings_open = false;
+                    this.set_settings_open(false, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -705,8 +841,15 @@ impl Render for Root {
             .bg(theme::bg())
             .text_color(theme::text())
             .font_family(theme::ui_font())
+            .when(frog.active, |d| d.child(frog::under()))
             .when(!fullscreen, |d| {
-                d.child(AnyView::from(self.topbar.clone()).cached(StyleRefinement::default().w_full().h(px(crate::topbar::height()))))
+                let bar = AnyView::from(self.topbar.clone());
+                let h = px(crate::topbar::height());
+                d.child(if frog::active() {
+                    div().w_full().h(h).flex_none().child(bar).into_any_element()
+                } else {
+                    bar.cached(StyleRefinement::default().w_full().h(h)).into_any_element()
+                })
             })
             .child(
                 div()
@@ -736,7 +879,8 @@ impl Render for Root {
                                     .when(!vertical, |d| d.h_full())
                                     .when(vertical, |d| d.w_full())
                                     .child(content)
-                                    .children(page_turn(&self.route)),
+                                    .children(covering)
+                                    .child(gpui::canvas(|b, _, _| frog::set_page(b), |_, _, _, _| {}).absolute().inset_0())
                             )
                             .children(chat_panel),
                     ),
@@ -768,6 +912,8 @@ impl Render for Root {
                         .map(crate::topbar::window_drag_area),
                 )
             })
+            .children(left_strip)
+            .when(frog.active, |d| d.child(frog::over()))
             .children(settings_modal)
             .child(crate::notify::Notifier::global(cx))
             .child(self.palette.clone())
@@ -818,6 +964,31 @@ mod tests {
             assert_eq!(theater_drag_right(true, true, cols.chat), 0.);
         }
         assert_eq!(theater_drag_right(false, false, 340.), 0.);
+    }
+
+    #[test]
+    fn narrow_windows_stack_chat_without_touching_the_saved_position() {
+        let layout = crate::settings::LayoutSettings::default();
+        assert_eq!(layout.chat_position, crate::settings::ChatPosition::Side);
+        assert!(!layout.is_vertical(900., 700.));
+        assert!(!layout.is_vertical(chat_below_width(), 700.));
+        assert!(layout.is_vertical(chat_below_width() - 0.5, 700.));
+        assert!(layout.is_vertical(440., 760.));
+        assert_eq!(layout.chat_position, crate::settings::ChatPosition::Side);
+    }
+
+    #[test]
+    fn page_fade_settles_quickly_and_carries_from_where_it_is() {
+        let now = Instant::now();
+        let fade = PageFade { from: 0., start: now, ms: PAGE_FADE_MS };
+        assert!(PAGE_FADE_MS < 200.);
+        assert!(!fade.done(now + std::time::Duration::from_millis(40)));
+        let early = fade.alpha(now + std::time::Duration::from_millis(80));
+        assert!(early >= 0.85, "80ms into the fade should already be mostly visible ({early})");
+        assert!(fade.done(now + std::time::Duration::from_millis(160)));
+        assert_eq!(fade.alpha(now + std::time::Duration::from_millis(160)), 1.);
+        let carried = PageFade { from: early, start: now, ms: PAGE_FADE_MS };
+        assert!(carried.alpha(now) >= early);
     }
 
     #[test]

@@ -577,7 +577,7 @@ impl Element for TextElement {
         let cursor = input.cursor_offset();
         let style = window.text_style();
 
-        let (display_text, text_color) = if content.is_empty() {
+        let (mut display_text, text_color) = if content.is_empty() {
             (input.placeholder.clone(), theme::text_dim().into())
         } else if input.masked && content.is_ascii() {
             (SharedString::from("*".repeat(content.len())), style.color)
@@ -605,17 +605,46 @@ impl Element for TextElement {
                     }),
                     ..run.clone()
                 },
-                TextRun { len: display_text.len() - marked_range.end, ..run },
+                TextRun { len: display_text.len() - marked_range.end, ..run.clone() },
             ]
             .into_iter()
             .filter(|run| run.len > 0)
             .collect()
         } else {
-            vec![run]
+            vec![run.clone()]
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let line = window.text_system().shape_line(display_text, font_size, &runs, None);
+        let mut line = window.text_system().shape_line(display_text.clone(), font_size, &runs, None);
+        if content.is_empty() && line.width > bounds.size.width {
+            let max = (bounds.size.width - px(2.)).max(px(0.));
+            let chars: Vec<char> = display_text.chars().collect();
+            let mut lo = 0usize;
+            let mut hi = chars.len();
+            let mut best = 0usize;
+            while lo <= hi {
+                let mid = (lo + hi) / 2;
+                let mut cand: String = chars[..mid].iter().collect();
+                cand.push('…');
+                let width = window
+                    .text_system()
+                    .shape_line(cand.as_str().into(), font_size, &[TextRun { len: cand.len(), ..run.clone() }], None)
+                    .width;
+                if width <= max {
+                    best = mid;
+                    lo = mid + 1;
+                } else if mid == 0 {
+                    break;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            let mut truncated: String = chars[..best].iter().collect();
+            truncated.push('…');
+            display_text = truncated.into();
+            let runs = [TextRun { len: display_text.len(), ..run.clone() }];
+            line = window.text_system().shape_line(display_text, font_size, &runs, None);
+        }
 
         let cursor_x = if content.is_empty() { px(0.) } else { line.x_for_index(cursor) };
         let mut scroll_x = input.scroll_x;
@@ -745,10 +774,9 @@ pub fn text_field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui:
         .items_center()
         .h(px(32.))
         .px_3()
-        .rounded(theme::radius_sm())
+        .rounded_full()
         .bg(theme::well())
-        .border(theme::border_px())
-        .border_color(if focused { theme::accent() } else { theme::border() })
+        .when(focused, |d| d.shadow(theme::focus_ring()))
         .text_sm()
         .text_color(theme::text())
         .child(input.clone())

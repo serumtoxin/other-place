@@ -137,8 +137,6 @@ impl TvPage {
                         .gap_2()
                         .px_2()
                         .h(px(34.))
-                        .border_b(theme::border_px())
-                        .border_color(theme::border())
                         .child(icon("search").size(px(12.)).text_color(theme::text_dim()))
                         .child(text_field(&input, window, cx).flex_1().h(px(26.)).font_family(theme::mono_font()).text_size(px(12.))),
                 )
@@ -265,10 +263,9 @@ impl TvPage {
                 .font_weight(gpui::FontWeight::BOLD)
                 .cursor_pointer()
                 .text_color(theme::text())
-                .border(theme::border_px())
-                .border_color(if self.cat_open { theme::border() } else { gpui::transparent_black() })
-                .when(self.cat_open, |d| d.bg(theme::surface()))
-                .hover(|s| s.border_color(theme::border()).bg(theme::surface()))
+                .rounded_full()
+                .when(self.cat_open, |d| d.bg(theme::accent_soft()))
+                .hover(|s| s.bg(theme::hover()))
                 .child(widgets::fit_quiet(now.clone()).min_w_0())
                 .child(icon("search").size(px(11.)).text_color(theme::text_muted()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -308,7 +305,6 @@ impl TvPage {
                         if self.auto_paused { "play" } else { "pause" },
                         cx.listener(|this, _, window, cx| this.toggle_auto(window, cx)),
                     )
-                    .border_color(theme::border())
                     .tooltip(|_, cx| Tooltip::view("Pause / resume auto-flip (A)", cx)),
                 )
             })
@@ -319,14 +315,11 @@ impl TvPage {
             .flex()
             .flex_none()
             .flex_col()
-            .bg(theme::surface_2())
-            .border_t(theme::border_px())
-            .border_color(theme::border())
             .child(
                 div()
                     .h(px(2.))
                     .w_full()
-                    .bg(theme::well())
+                    .bg(theme::hover())
                     .when_some(progress, |d, p| d.child(div().h_full().w(gpui::relative(p)).bg(theme::accent()))),
             )
             .child(
@@ -341,7 +334,6 @@ impl TvPage {
                     .min_h(px(36.))
                     .min_w_0()
                     .child(self.channel_links(cx))
-                    .child(div().w(px(1.)).h(px(16.)).flex_none().bg(theme::border()))
                     .child(div().flex_none().child(mode_tabs))
                     .children(category_picker)
                     .when(cards::page_at_least(theme::breakpoint::WIDE), |d| {

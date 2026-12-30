@@ -257,10 +257,8 @@ impl Notifier {
                         .flex_col()
                         .gap_3()
                         .p_3()
-                        .rounded(theme::radius_sm())
+                        .rounded(theme::radius_md())
                         .bg(theme::surface_2())
-                        .border(theme::border_px())
-                        .border_color(theme::border())
                         .shadow(theme::popover_shadow())
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             if let Some((login, ..)) = this.popover.take() {
@@ -403,12 +401,10 @@ impl Render for Notifier {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .rounded(theme::radius_sm())
+                    .rounded(theme::radius_md())
                     .bg(theme::surface_2())
-                    .border(theme::border_px())
-                    .border_color(theme::border())
                     .shadow(theme::popover_shadow())
-                    .when(clickable, |d| d.cursor_pointer().hover(|s| s.border_color(theme::accent())))
+                    .when(clickable, |d| d.cursor_pointer().hover(|s| s.bg(theme::surface_3())))
                     .child(
                         div()
                             .flex()

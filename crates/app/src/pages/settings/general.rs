@@ -101,11 +101,8 @@ impl SettingsPage {
                             .flex_wrap()
                             .items_center()
                             .gap_3()
-                            .p_3()
-                            .rounded(theme::radius_sm())
-                            .bg(theme::marker())
                             .text_sm()
-                            .text_color(theme::on_marker())
+                            .text_color(theme::text())
                             .child(div().flex_1().min_w(px(220.)).child(
                                 "Reconnect your account to send chat messages reliably (Other Place now uses Twitch's chat API, which needs one more permission).",
                             ))
@@ -135,9 +132,6 @@ impl SettingsPage {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .p_3()
-                            .rounded(theme::radius_sm())
-                            .bg(theme::accent_soft())
                             .child(div().text_sm().text_color(theme::text()).child("Enter this code on Twitch to finish logging in:"))
                             .child(div().flex().child(widgets::lcd(code.user_code.clone()).text_size(px(30.)).h(px(48.)).px_4()))
                             .child(

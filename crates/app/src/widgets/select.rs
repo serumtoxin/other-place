@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, App, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, anchored, deferred, div, prelude::*, px,
+    Anchor, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, RenderOnce, SharedString, Styled, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::theme;
@@ -77,6 +77,14 @@ impl RenderOnce for Select {
         let compact = self.compact;
         let open_toggle = open.clone();
         let dismiss_key = format!("select:{:?}", self.id);
+        let focus_handle = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone()
+            .tab_stop(true);
+        let (click_focus, key_focus) = (focus_handle.clone(), focus_handle.clone());
+        let key_open = open.clone();
+        let key_dismiss = dismiss_key.clone();
         let ink = if is_open { theme::on_marker() } else { theme::text() };
         div()
             .id(self.id.clone())
@@ -90,15 +98,14 @@ impl RenderOnce for Select {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .px_2()
+                    .px_2p5()
                     .h(px(theme::spacing::CONTROL_H))
-                    .rounded(theme::radius_sm())
-                    .border(theme::border_px())
+                    .rounded_full()
                     .cursor_pointer()
                     .text_color(ink)
                     .when(!compact, |d| {
-                        d.bg(if is_open { theme::marker() } else { theme::surface_2() })
-                            .border_color(theme::border())
+                        d.bg(if is_open { theme::marker() } else { theme::well() })
+                            .when(!is_open, |d| d.hover(|s| s.bg(theme::hover())))
                             .text_sm()
                     })
                     .when(compact, |d| {
@@ -107,17 +114,28 @@ impl RenderOnce for Select {
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(11.))
                             .bg(if is_open { theme::marker() } else { gpui::transparent_black() })
-                            .border_color(if is_open { theme::border() } else { gpui::transparent_black() })
-                            .when(!is_open, |d| d.hover(|s| s.border_color(theme::border()).bg(theme::surface_2())))
+                            .when(!is_open, |d| d.hover(|s| s.bg(theme::hover())))
                     })
                     .child(div().when(!compact, |d| d.truncate()).child(if compact { SharedString::from(label.to_lowercase()) } else { label }))
                     .child(icon(if compact { "chevron-up" } else { "chevron-down" }).size_3p5().text_color(ink))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
+                        window.focus(&click_focus, cx);
                         if !crate::clicks::just_dismissed(&dismiss_key) {
                             open_toggle.update(cx, |o, _| *o = !*o)
                         }
-                    }),
+                    })
+                    .on_key_down(move |ev, window, cx| {
+                        if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
+                            cx.stop_propagation();
+                            window.focus(&key_focus, cx);
+                            if !crate::clicks::just_dismissed(&key_dismiss) {
+                                key_open.update(cx, |o, _| *o = !*o)
+                            }
+                        }
+                    })
+                    .track_focus(&focus_handle)
+                    .focus_visible(|s| s.shadow(theme::focus_ring())),
             )
             .when(is_open, |d| {
                 let on_change = self.on_change.clone();

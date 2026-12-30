@@ -7,11 +7,13 @@ mod chat;
 mod clicks;
 mod components;
 mod emote_store;
+mod frog;
 mod hover;
 mod http;
 mod images;
 mod logging;
 mod mac;
+mod motion;
 mod nav;
 mod notify;
 mod pages;
@@ -53,6 +55,7 @@ fn main() {
         .with_http_client(http::ReqwestClient::new());
     app.on_reopen(|_| session::command(mac::MenuBarCommand::Open));
     app.run(|cx: &mut App| {
+        motion::init(cx);
         themes::register_fonts(cx);
         widgets::input::bind_keys(cx);
         chat::view::bind_keys(cx);

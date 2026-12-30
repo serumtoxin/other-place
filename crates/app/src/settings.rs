@@ -508,7 +508,7 @@ pub struct LayoutSettings {
 
 impl LayoutSettings {
     pub fn is_vertical(&self, width: f32, height: f32) -> bool {
-        self.chat_position.is_vertical(width, height)
+        self.chat_position.is_vertical(width, height) || width < crate::root::chat_below_width()
     }
 }
 

@@ -287,19 +287,23 @@ pub fn readable_on(fg: Hsla, bg: Hsla, min: f32) -> Hsla {
 }
 
 pub fn link() -> Hsla {
-    readable_on(accent_hover(), surface(), 4.5)
+    readable_on(accent_hover(), bg(), 5.75)
 }
 
 pub fn accent_ink() -> Hsla {
-    readable_on(accent(), surface(), 3.)
+    readable_on(accent(), bg(), 4.5)
 }
 
 pub fn ink(color: Hsla) -> Hsla {
-    readable_on(color, surface(), 4.5)
+    readable_on(color, bg(), 4.5)
 }
 
 pub fn chat_surface() -> Hsla {
-    surface().opacity(CHAT_BACKDROP.with(|c| c.get()))
+    if is_chat_overlay() {
+        surface().opacity(CHAT_BACKDROP.with(|c| c.get()))
+    } else {
+        bg()
+    }
 }
 
 pub fn set_chat_backdrop(opacity: f32) -> bool {
@@ -367,6 +371,17 @@ pub fn popover_shadow() -> Vec<BoxShadow> {
     }]
 }
 
+/// Focus ring for opaque controls: a moss outline drawn as a spread shadow, with no divider line.
+pub fn focus_ring() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: accent().opacity(0.85),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: false,
+    }]
+}
+
 pub fn display_font() -> SharedString {
     style().display_font.into()
 }
@@ -429,7 +444,7 @@ pub fn username_color(color: Option<&str>, fallback_seed: &str) -> Hsla {
             col.l = 0.6;
         }
     }
-    readable_on(col, surface(), 4.5)
+    readable_on(col, bg(), 4.5)
 }
 
 pub fn video_layer(child: impl gpui::IntoElement) -> VideoLayer {
@@ -485,5 +500,27 @@ impl gpui::Element for VideoLayer {
         cx: &mut gpui::App,
     ) {
         on_video(|| self.0.paint(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_text_meets_contrast_on_every_paper_surface() {
+        set_theme("ink", Scheme::Light);
+        for backdrop in [bg(), surface(), surface_2(), surface_3(), well()] {
+            for ink in [text(), text_muted(), text_dim(), accent(), success(), danger(), secondary(), link(), accent_ink()] {
+                assert!(
+                    contrast(ink, backdrop) >= 4.5,
+                    "ink {ink:?} on {backdrop:?} is only {:.2}",
+                    contrast(ink, backdrop)
+                );
+            }
+        }
+        assert!(contrast(on_accent(), accent()) >= 4.5);
+        assert!(contrast(on_media(), live()) >= 4.5);
+        assert!(contrast(on_marker(), marker()) >= 4.5);
     }
 }

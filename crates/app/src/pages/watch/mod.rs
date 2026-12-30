@@ -106,6 +106,8 @@ pub struct WatchPage {
     closed: Vec<Tab>,
     tab_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     strip_hovered: bool,
+    strip_scroll: gpui::ScrollHandle,
+    strip_shown: std::cell::Cell<Option<(usize, usize)>>,
     _hidden_refresh: Option<gpui::Task<()>>,
     adding: Option<(Entity<TextInput>, Subscription, AddTo)>,
     add_search: ChannelSearch,
@@ -146,6 +148,8 @@ impl WatchPage {
             closed: Vec::new(),
             tab_menu: None,
             strip_hovered: false,
+            strip_scroll: Default::default(),
+            strip_shown: Default::default(),
             _hidden_refresh: None,
             adding: None,
             add_search: ChannelSearch::default(),
@@ -250,7 +254,7 @@ impl Render for WatchPage {
             || grid_popover.is_some()
             || self.slots.iter().any(|s| s.player.read(cx).controls_shown());
         let (strip_grid_popover, info_grid_popover) = if floating { (grid_popover, None) } else { (None, grid_popover) };
-        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, strip_grid_popover, floating, cx));
+        let tab_strip = strip_up.then(|| self.render_tab_strip(tab_popover, strip_grid_popover, floating, window, cx));
         let (strip_above, strip_over) = if floating { (None, tab_strip) } else { (tab_strip, None) };
         let strip_top = if self.fullscreen { 8. } else { 4. };
         let (room_left, room_right) = if self.fullscreen { (0., 0.) } else { crate::topbar::buttons_room(window) };
@@ -292,7 +296,16 @@ impl Render for WatchPage {
                             .child(self.render_grid(if strip_over.is_some() { strip_top + 36. } else { 0. }, cx))
                             .child({
                                 let cell = self.video_bounds.clone();
-                                gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().size_full()
+                                let console = self.slots.len() == 1 && !floating;
+                                gpui::canvas(
+                                    move |b, _, _| {
+                                        cell.set(b);
+                                        crate::frog::set_video(b, console);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0()
                             })
                             .children(overlay.then(|| self.render_overlay_chat(&settings, bare, cx)))
                             .children(strip_over.map(|s| {
