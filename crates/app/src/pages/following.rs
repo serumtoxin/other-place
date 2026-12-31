@@ -164,14 +164,18 @@ impl FollowingPage {
         } else {
             let login = ch.login.clone();
             let star_id = ch.id.clone();
-            let star = widgets::icon_button_tinted(SharedStr::from(format!("star-{}", ch.id)), "star", if favorite { theme::on_marker() } else { theme::text() }, cx.listener(move |this, _, _, cx| {
+            let on_star = cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 let id = star_id.clone();
                 this.update_following(cx, |f| f.toggle_favorite(&id));
-            }))
+            });
+            let star_key = SharedStr::from(format!("star-{}", ch.id));
+            let star = if favorite {
+                widgets::icon_button_marked(star_key, "star", theme::on_marker(), on_star)
+            } else {
+                widgets::icon_button_tinted(star_key, "star", theme::text(), on_star).bg(theme::overlay())
+            }
             .rounded_full()
-            .when(favorite, |b| b.bg(theme::marker()))
-            .when(!favorite, |b| b.bg(theme::overlay()))
             .tooltip(move |_, cx| widgets::Tooltip::view(if favorite { "Unpin from favorites" } else { "Pin to favorites" }, cx));
             (
                 div()

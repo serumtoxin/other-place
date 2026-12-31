@@ -86,6 +86,29 @@ fn icon_button_base(
         .on_click(on_click)
 }
 
+fn icon_button_filled(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    fill: theme::PictureControl,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_base(id, icon_name, color, on_click)
+        .bg(fill.rest)
+        .hover(|s| s.bg(fill.hover))
+        .active(|s| s.bg(fill.pressed))
+}
+
+/// Marked icon button, such as a pinned favorite star.
+pub fn icon_button_marked(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_filled(id, icon_name, color, theme::picture_control(true), on_click)
+}
+
 pub fn icon_button_tinted(
     id: impl Into<ElementId>,
     icon_name: &str,
@@ -117,11 +140,8 @@ pub fn icon_button_on_picture_tinted(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let fill = theme::picture_control(marked);
-    icon_button_base(id, icon_name, color, on_click)
+    icon_button_filled(id, icon_name, color, fill, on_click)
         .track_focus(&focus)
-        .bg(fill.rest)
-        .hover(|s| s.bg(fill.hover))
-        .active(|s| s.bg(fill.pressed))
         .focus_visible(|s| s.bg(fill.rest).shadow(theme::focus_ring()))
 }
 

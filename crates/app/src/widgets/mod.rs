@@ -11,7 +11,7 @@ mod text;
 mod tooltip;
 
 pub use controls::{
-    ButtonStyle, button, color_mode_card, icon_button, icon_button_on_picture,
+    ButtonStyle, button, color_mode_card, icon_button, icon_button_marked, icon_button_on_picture,
     icon_button_on_picture_tinted, icon_button_sm, icon_button_sm_tinted, icon_button_tinted,
     orb_button, tabs, toggle,
 };
