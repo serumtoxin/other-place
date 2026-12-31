@@ -285,6 +285,36 @@ pub fn readable_on(fg: Hsla, bg: Hsla, min: f32) -> Hsla {
     c
 }
 
+/// Opaque fills for an icon button that sits on top of a picture or video.
+#[derive(Clone, Copy)]
+pub struct PictureControl {
+    pub rest: Hsla,
+    pub hover: Hsla,
+    pub pressed: Hsla,
+}
+
+/// Backing for an icon button on a picture: every state is opaque, so the
+/// picture behind it never shows through. `marked` is the filled state used by
+/// a pinned favorite star.
+pub fn picture_control(marked: bool) -> PictureControl {
+    let pal = p();
+    if marked {
+        let rest = pal.marker;
+        PictureControl {
+            rest,
+            hover: rest.blend(ca(0x00000029)),
+            pressed: rest.blend(ca(0x00000047)),
+        }
+    } else {
+        let rest = pal.bg;
+        PictureControl {
+            rest,
+            hover: rest.blend(pal.hover),
+            pressed: if style().light { pal.marker } else { rest.blend(pal.accent_soft) },
+        }
+    }
+}
+
 pub fn link() -> Hsla {
     readable_on(accent_hover(), bg(), 5.75)
 }
@@ -540,6 +570,31 @@ mod tests {
         };
         let (a, b) = (lum(a), lum(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn picture_controls_keep_icons_readable_in_every_state() {
+        for scheme in [Scheme::Light, Scheme::Dark, Scheme::Oled] {
+            set_theme("ink", scheme);
+            let (id, pal, _) = resolve("ink", scheme);
+            let accent_ink = readable_on(pal.accent, pal.bg, 4.5);
+            for (marked, name, ink) in [
+                (false, "text", pal.text),
+                (false, "accent_ink", accent_ink),
+                (true, "on_marker", pal.on_marker),
+            ] {
+                let fill = picture_control(marked);
+                for (state, bg) in [("rest", fill.rest), ("hover", fill.hover), ("pressed", fill.pressed)] {
+                    assert!(bg.is_opaque(), "{id}: {name} on {state} backing lets the picture through");
+                    let ratio = contrast(ink, bg);
+                    assert!(ratio >= 3.0, "{id}: {name} on {state} backing is only {ratio:.2}");
+                }
+                let hover = contrast(fill.hover, fill.rest);
+                assert!(hover > 1.08, "{id}: marked={marked} hover differs from rest by only {hover:.3}");
+                let pressed = contrast(fill.pressed, fill.rest);
+                assert!(pressed > 1.08, "{id}: marked={marked} press differs from rest by only {pressed:.3}");
+            }
+        }
     }
 
     #[test]

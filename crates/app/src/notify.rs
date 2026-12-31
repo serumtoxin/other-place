@@ -547,17 +547,42 @@ mod tests {
 }
 
 pub fn bell(id: impl Into<gpui::ElementId>, login: &str, name: &str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    bell_button(id, login, name, None, cx)
+}
+
+/// Notification bell for a button that sits on a picture or video.
+pub fn bell_on_picture(
+    id: impl Into<gpui::ElementId>,
+    login: &str,
+    name: &str,
+    focus: gpui::FocusHandle,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    bell_button(id, login, name, Some(focus), cx)
+}
+
+fn bell_button(
+    id: impl Into<gpui::ElementId>,
+    login: &str,
+    name: &str,
+    focus: Option<gpui::FocusHandle>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let login_l = login.to_lowercase();
     let on = AppState::global(cx).read(cx).settings.notifications.channels.get(&login_l).is_some_and(|c| c.live || c.game_changes);
     let name = name.to_string();
     let tip: SharedString = if on { "Notifications on (click to change)".into() } else { "Get notified when they go live".into() };
     let tint = if on { theme::accent_ink() } else { theme::text() };
-    widgets::icon_button_tinted(id, "bell", tint, move |e: &gpui::ClickEvent, _, cx| {
+    let on_click = move |e: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
         let pos = e.position();
         let (login, name) = (login_l.clone(), name.clone());
         Notifier::global(cx).update(cx, |n, cx| n.open_popover(&login, &name, pos, cx));
-    })
-    .tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
+    };
+    let button = match focus {
+        Some(focus) => widgets::icon_button_on_picture_tinted(id, "bell", tint, false, focus, on_click),
+        None => widgets::icon_button_tinted(id, "bell", tint, on_click),
+    };
+    button.tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
 }
 
 pub fn system_label() -> &'static str {

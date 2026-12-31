@@ -46,7 +46,7 @@ impl Render for DraggedTile {
 }
 
 impl WatchPage {
-    pub(super) fn render_grid(&self, strip: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_grid(&self, strip: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let n = self.slots.len();
         if n == 1 {
             if self.is_pip(&self.slots[0].player) {
@@ -57,7 +57,7 @@ impl WatchPage {
         let tiles = div().size_full().flex().flex_col().gap(px(2.)).bg(theme::bg());
         if self.spotlight {
             return tiles
-                .child(div().flex_1().min_h_0().flex().child(self.render_tile(self.active, TileKind::Front, strip, cx)))
+                .child(div().flex_1().min_h_0().flex().child(self.render_tile(self.active, TileKind::Front, strip, window, cx)))
                 .child(
                     div()
                         .h(gpui::relative(0.22))
@@ -69,7 +69,7 @@ impl WatchPage {
                         .children((0..n).filter(|&i| i != self.active).map(|i| {
                             let mut small = div().h_full().flex_initial().min_w_0().flex();
                             small.style().aspect_ratio = Some(16. / 9.);
-                            small.child(self.render_tile(i, TileKind::Small, 0., cx))
+                            small.child(self.render_tile(i, TileKind::Small, 0., window, cx))
                         })),
                 )
                 .into_any_element();
@@ -83,12 +83,12 @@ impl WatchPage {
                     .min_h_0()
                     .flex()
                     .gap(px(2.))
-                    .children(row.into_iter().map(|i| self.render_tile(i, TileKind::Grid, if i < cols { strip } else { 0. }, cx)))
+                    .children(row.into_iter().map(|i| self.render_tile(i, TileKind::Grid, if i < cols { strip } else { 0. }, window, cx)))
             }))
             .into_any_element()
     }
 
-    fn render_tile(&self, i: usize, kind: TileKind, top: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tile(&self, i: usize, kind: TileKind, top: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let slot = &self.slots[i];
         let focused = i == self.active;
         let info = slot.player.read(cx).info().cloned();
@@ -106,6 +106,14 @@ impl WatchPage {
         let group = gpui::SharedString::from(format!("tile-{i}"));
         let to_front = self.spotlight && (i == self.active || dragged == Some(self.active));
         let dragged_cell = self.dragged_tile.clone();
+        let close_focus = window
+            .use_keyed_state(("picture-tile-close", i), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let front_focus = (kind == TileKind::Grid)
+            .then(|| window.use_keyed_state(("picture-tile-front", i), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone());
+        let grid_focus = (kind == TileKind::Front)
+            .then(|| window.use_keyed_state(("picture-tile-grid", i), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone());
         div()
             .id(("tile", slot.player.entity_id().as_u64() as usize))
             .group(group.clone())
@@ -152,23 +160,35 @@ impl WatchPage {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .map(|d| match kind {
                         TileKind::Grid => d.child(
-                            widgets::icon_button(("tile-front", i), "spotlight", cx.listener(move |this, _, window, cx| this.set_spotlight(Some(i), window, cx)))
-                                .bg(theme::overlay())
-                                .tooltip(|_, cx| Tooltip::view("Bring to the front", cx)),
+                            widgets::icon_button_on_picture(
+                                ("tile-front", i),
+                                "spotlight",
+                                front_focus.clone().expect("grid tile focus"),
+                                cx.listener(move |this, _, window, cx| this.set_spotlight(Some(i), window, cx)),
+                            )
+                            .tooltip(|_, cx| Tooltip::view("Bring to the front", cx)),
                         ),
                         TileKind::Front => d.child(
-                            widgets::icon_button("tile-grid", "grid", cx.listener(|this, _, window, cx| this.set_spotlight(None, window, cx)))
-                                .bg(theme::overlay())
-                                .tooltip(|_, cx| Tooltip::view("Back to the grid", cx)),
+                            widgets::icon_button_on_picture(
+                                "tile-grid",
+                                "grid",
+                                grid_focus.clone().expect("front tile focus"),
+                                cx.listener(|this, _, window, cx| this.set_spotlight(None, window, cx)),
+                            )
+                            .tooltip(|_, cx| Tooltip::view("Back to the grid", cx)),
                         ),
                         TileKind::Small => d,
                     })
                     .child(
-                        widgets::icon_button(("close-tile", i), "x", cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_stream(i, window, cx);
-                        }))
-                        .bg(theme::overlay())
+                        widgets::icon_button_on_picture(
+                            ("close-tile", i),
+                            "x",
+                            close_focus,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_stream(i, window, cx);
+                            }),
+                        )
                         .tooltip(|_, cx| Tooltip::view("Close stream", cx)),
                     ),
             )

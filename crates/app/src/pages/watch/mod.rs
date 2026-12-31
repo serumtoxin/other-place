@@ -288,7 +288,7 @@ impl Render for WatchPage {
                             .relative()
                             .flex_1()
                             .min_h_0()
-                            .child(self.render_grid(if strip_over.is_some() { strip_top + 36. } else { 0. }, cx))
+                            .child(self.render_grid(if strip_over.is_some() { strip_top + 36. } else { 0. }, window, cx))
                             .child({
                                 let cell = self.video_bounds.clone();
                                 let console = self.slots.len() == 1 && !floating;
