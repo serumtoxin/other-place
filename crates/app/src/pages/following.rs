@@ -108,21 +108,9 @@ impl FollowingPage {
             }))
     }
 
-    fn channel_item(&self, ix: usize, ch: &Channel, section: FollowSection, cx: &mut Context<Self>) -> AnyElement {
+    fn channel_item(&self, ix: usize, ch: &Channel, section: FollowSection, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let favorite = section == FollowSection::Favorites;
         let dragged = DraggedChannel { id: ch.id.clone(), name: ch.name.clone(), avatar: ch.avatar.clone() };
-        let star_id = ch.id.clone();
-        let tint = if favorite { theme::on_marker() } else { theme::text() };
-        let star = widgets::icon_button_tinted(SharedStr::from(format!("star-{}", ch.id)), "star", tint, cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            let id = star_id.clone();
-            this.update_following(cx, |f| f.toggle_favorite(&id));
-        }))
-        .rounded_full()
-        .when(favorite, |b| b.bg(theme::marker()))
-        .when(!favorite, |b| b.bg(theme::overlay()))
-        .tooltip(move |_, cx| widgets::Tooltip::view(if favorite { "Unpin from favorites" } else { "Pin to favorites" }, cx));
-
         let menu_login = ch.login.clone();
         let menu_name = ch.name.clone();
         let menu_uid = ch.id.clone();
@@ -139,6 +127,30 @@ impl FollowingPage {
                 start: 0.0,
             };
             let menu_info = info.clone();
+            let star_id = ch.id.clone();
+            let star_focus = window
+                .use_keyed_state(SharedStr::from(format!("picture-star-focus-{}", ch.id)), cx, |_, cx| cx.focus_handle().tab_stop(true))
+                .read(cx)
+                .clone();
+            let star = widgets::icon_button_on_picture_tinted(
+                SharedStr::from(format!("star-{}", ch.id)),
+                "star",
+                if favorite { theme::on_marker() } else { theme::text() },
+                favorite,
+                star_focus,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let id = star_id.clone();
+                    this.update_following(cx, |f| f.toggle_favorite(&id));
+                }),
+            )
+            .rounded_full()
+            .tooltip(move |_, cx| widgets::Tooltip::view(if favorite { "Unpin from favorites" } else { "Pin to favorites" }, cx));
+            let bell_focus = window
+                .use_keyed_state(SharedStr::from(format!("picture-bell-focus-{}", ch.id)), cx, |_, cx| cx.focus_handle().tab_stop(true))
+                .read(cx)
+                .clone();
+            let bell = crate::notify::bell_on_picture(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, bell_focus, cx).rounded_full();
             (
                 div()
                     .id(SharedStr::from(format!("follow-live-{}", ch.id)))
@@ -146,11 +158,25 @@ impl FollowingPage {
                     .p_1()
                     .rounded(theme::radius_sm())
                     .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at)))
-                    .child(div().absolute().top_3().right_3().flex().gap_1().child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx).rounded_full().bg(theme::overlay())).child(star)),
+                    .child(div().absolute().top_3().right_3().flex().gap_1().child(bell).child(star)),
                 Some(menu_info),
             )
         } else {
             let login = ch.login.clone();
+            let star_id = ch.id.clone();
+            let on_star = cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let id = star_id.clone();
+                this.update_following(cx, |f| f.toggle_favorite(&id));
+            });
+            let star_key = SharedStr::from(format!("star-{}", ch.id));
+            let star = if favorite {
+                widgets::icon_button_marked(star_key, "star", theme::on_marker(), on_star)
+            } else {
+                widgets::icon_button_tinted(star_key, "star", theme::text(), on_star).bg(theme::overlay())
+            }
+            .rounded_full()
+            .tooltip(move |_, cx| widgets::Tooltip::view(if favorite { "Unpin from favorites" } else { "Pin to favorites" }, cx));
             (
                 div()
                     .id(SharedStr::from(format!("follow-off-{}", ch.id)))
@@ -274,11 +300,11 @@ impl FollowingPage {
             );
         }
         if !live.is_empty() {
-            let items: Vec<AnyElement> = live.iter().enumerate().map(|(i, c)| self.channel_item(i, c, section, cx)).collect();
+            let items: Vec<AnyElement> = live.iter().enumerate().map(|(i, c)| self.channel_item(i, c, section, window, cx)).collect();
             body = body.child(div().flex().flex_wrap().gap_3().children(items));
         }
         if !offline.is_empty() {
-            let items: Vec<AnyElement> = offline.iter().enumerate().map(|(i, c)| self.channel_item(i, c, section, cx)).collect();
+            let items: Vec<AnyElement> = offline.iter().enumerate().map(|(i, c)| self.channel_item(i, c, section, window, cx)).collect();
             body = body.child(div().flex().flex_wrap().gap_2().children(items));
         }
         div()
@@ -429,7 +455,7 @@ impl Render for FollowingPage {
                     ),
             );
         } else if logged_in && !organized {
-            body = body.child(self.plain(channels, loading, cx));
+            body = body.child(self.plain(channels, loading, window, cx));
         } else if logged_in {
             if !following.intro_seen {
                 body = body.child(
@@ -507,12 +533,12 @@ impl Render for FollowingPage {
 }
 
 impl FollowingPage {
-    fn plain(&self, channels: Vec<Channel>, loading: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn plain(&self, channels: Vec<Channel>, loading: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (mut live, mut offline): (Vec<_>, Vec<_>) = channels.into_iter().partition(|c| c.live.is_some());
         live.sort_by_key(|c| std::cmp::Reverse(c.live.as_ref().map_or(0, |s| s.viewer_count)));
         offline.sort_by_key(|c| c.name.to_lowercase());
-        let live_items: Vec<AnyElement> = live.iter().enumerate().map(|(i, c)| self.channel_item(i, c, FollowSection::Rest, cx)).collect();
-        let offline_items: Vec<AnyElement> = offline.iter().enumerate().map(|(i, c)| self.channel_item(i, c, FollowSection::Rest, cx)).collect();
+        let live_items: Vec<AnyElement> = live.iter().enumerate().map(|(i, c)| self.channel_item(i, c, FollowSection::Rest, window, cx)).collect();
+        let offline_items: Vec<AnyElement> = offline.iter().enumerate().map(|(i, c)| self.channel_item(i, c, FollowSection::Rest, window, cx)).collect();
         div()
             .flex()
             .flex_col()

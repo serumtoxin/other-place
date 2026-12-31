@@ -66,7 +66,7 @@ pub fn icon_button(
     icon_button_tinted(id, icon_name, theme::text(), on_click)
 }
 
-pub fn icon_button_tinted(
+fn icon_button_base(
     id: impl Into<ElementId>,
     icon_name: &str,
     color: Hsla,
@@ -82,10 +82,67 @@ pub fn icon_button_tinted(
         .rounded(theme::radius_md())
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .hover(|s| s.bg(theme::hover()))
-        .active(|s| s.bg(if theme::is_light() { theme::marker() } else { theme::accent_soft() }))
         .child(icon(icon_name).text_color(color))
         .on_click(on_click)
+}
+
+fn icon_button_filled(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    fill: theme::PictureControl,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_base(id, icon_name, color, on_click)
+        .bg(fill.rest)
+        .hover(|s| s.bg(fill.hover))
+        .active(|s| s.bg(fill.pressed))
+}
+
+/// Marked icon button, such as a pinned favorite star.
+pub fn icon_button_marked(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_filled(id, icon_name, color, theme::picture_control(true), on_click)
+}
+
+pub fn icon_button_tinted(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_base(id, icon_name, color, on_click)
+        .hover(|s| s.bg(theme::hover()))
+        .active(|s| s.bg(if theme::is_light() { theme::marker() } else { theme::accent_soft() }))
+}
+
+/// Icon button that sits on a picture or video: its backing stays opaque at
+/// rest, on hover, pressed and with keyboard focus.
+pub fn icon_button_on_picture(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    focus: FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_button_on_picture_tinted(id, icon_name, theme::text(), false, focus, on_click)
+}
+
+pub fn icon_button_on_picture_tinted(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    color: Hsla,
+    marked: bool,
+    focus: FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let fill = theme::picture_control(marked);
+    icon_button_filled(id, icon_name, color, fill, on_click)
+        .track_focus(&focus)
+        .focus_visible(|s| s.bg(fill.rest).shadow(theme::focus_ring()))
 }
 
 /// Compact 22×22px icon button for dense headers, toolbars, and banners.

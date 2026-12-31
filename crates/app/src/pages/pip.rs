@@ -1,5 +1,5 @@
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, MouseButton,
+    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
     WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
@@ -36,6 +36,7 @@ pub struct PipView {
     pub player: Entity<PlayerView>,
     owner: PipOwner,
     aspect: Option<(u32, u32)>,
+    return_focus: FocusHandle,
 }
 
 pub fn open(
@@ -67,13 +68,15 @@ pub fn open(
             on_close.closed(cx);
             true
         });
-        cx.new(|_| PipView { player, owner, aspect: None })
+        cx.new(|cx| PipView { player, owner, aspect: None, return_focus: cx.focus_handle().tab_stop(true) })
     })
 }
 
 impl Render for PipView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = self.owner.clone();
+        let return_focus = self.return_focus.clone();
+        let return_focused = return_focus.is_focused(window);
         let video = self.player.read(cx).player().status().video_size.filter(|(w, h)| *w > 0 && *h > 0);
         if let Some((w, h)) = video.filter(|v| Some(*v) != self.aspect) {
             self.aspect = Some((w, h));
@@ -100,14 +103,19 @@ impl Render for PipView {
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
             )
             .child(
-                div().absolute().top_1().right_1().invisible().group_hover("pip", |s| s.visible()).child(
-                    widgets::icon_button("pip-return", "maximize", move |_, window, cx| {
-                        owner.exit(cx);
-                        window.remove_window();
-                    })
-                    .bg(theme::overlay())
-                    .tooltip(|_, cx| Tooltip::view("Back to Other Place", cx)),
-                ),
+                div()
+                    .absolute()
+                    .top_1()
+                    .right_1()
+                    .when(!return_focused, |d| d.invisible())
+                    .group_hover("pip", |s| s.visible())
+                    .child(
+                        widgets::icon_button_on_picture("pip-return", "maximize", return_focus, move |_, window, cx| {
+                            owner.exit(cx);
+                            window.remove_window();
+                        })
+                        .tooltip(|_, cx| Tooltip::view("Back to Other Place", cx)),
+                    ),
             )
     }
 }
