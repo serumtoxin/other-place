@@ -267,7 +267,10 @@ impl WaylandSurfaceState {
         let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
         let xdg_parent = parent.as_ref().and_then(|w| w.toplevel());
 
-        if params.kind == WindowKind::Floating || params.kind == WindowKind::Dialog {
+        // Other Place: Hyprland floats a PopUp with an xdg_toplevel parent (picture-in-picture);
+        // keep other compositors' PopUp windows unparented.
+        let hyprland_popup = params.kind == WindowKind::PopUp && globals.hyprland;
+        if params.kind == WindowKind::Floating || params.kind == WindowKind::Dialog || hyprland_popup {
             toplevel.set_parent(xdg_parent.as_ref());
         }
 
