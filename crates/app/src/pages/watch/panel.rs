@@ -4,7 +4,7 @@ use gpui::{
     px,
 };
 
-use super::{OVERLAY_HIDE_DELAY, OverlayDrag, WatchEvent, WatchPage};
+use super::{OVERLAY_HIDE_DELAY, OverlayDrag, OverlayDragKind, WatchEvent, WatchPage};
 use crate::chat::dock::ChatDock;
 use crate::components;
 use crate::pages::pip;
@@ -214,12 +214,7 @@ impl WatchPage {
             let (bw, bh) = (f32::from(b.size.width).max(1.), f32::from(b.size.height).max(1.));
             let dx = f32::from(e.position.x - drag.start.x) / bw;
             let dy = f32::from(e.position.y - drag.start.y) / bh;
-            let [x, y, w, h] = drag.rect;
-            let rect = if drag.resize {
-                [x, y, (w + dx).clamp(0.12, 1.0 - x), (h + dy).clamp(0.15, 1.0 - y)]
-            } else {
-                [(x + dx).clamp(0.0, 1.0 - w), (y + dy).clamp(0.0, 1.0 - h), w, h]
-            };
+            let rect = drag_overlay_rect(drag.rect, dx, dy, drag.kind);
             self.app_state.update(cx, |s, cx| s.update_settings(cx, |st| st.layout.overlay_rect = rect));
         }
     }
@@ -268,7 +263,7 @@ impl WatchPage {
                         .cursor(gpui::CursorStyle::OpenHand)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.overlay_drag = Some(OverlayDrag { resize: false, start: e.position, rect });
+                            this.overlay_drag = Some(OverlayDrag { kind: OverlayDragKind::Move, start: e.position, rect });
                         }))
                         .child(widgets::label_text("Chat", 9.).text_color(theme::on_marker()))
                         .child(div().flex_1())
@@ -287,22 +282,26 @@ impl WatchPage {
             })
             .child(div().flex_1().min_h_0().child(AnyView::from(dock).cached(StyleRefinement::default().size_full())))
             .when(!bare, |d| {
-                d.child(
-                    div()
-                        .id("overlay-chat-resize")
-                        .absolute()
-                        .bottom_0()
-                        .right_0()
-                        .size(px(14.))
-                        .rounded_tl(theme::radius_sm())
-                        .bg(theme::marker())
-                        .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.overlay_drag = Some(OverlayDrag { resize: true, start: e.position, rect });
-                        })),
-                )
+                d.child(self.overlay_resize_grip("overlay-chat-resize", OverlayDragKind::Right, rect, cx))
+                    .child(self.overlay_resize_grip("overlay-chat-resize-left", OverlayDragKind::Left, rect, cx))
             })
+            .into_any_element()
+    }
+
+    fn overlay_resize_grip(&self, id: &'static str, kind: OverlayDragKind, rect: [f32; 4], cx: &mut Context<Self>) -> AnyElement {
+        let left = kind == OverlayDragKind::Left;
+        div()
+            .id(id)
+            .absolute()
+            .bottom_0()
+            .size(px(14.))
+            .bg(theme::marker())
+            .when(left, |d| d.left_0().rounded_tr(theme::radius_sm()).cursor(gpui::CursorStyle::ResizeUpRightDownLeft))
+            .when(!left, |d| d.right_0().rounded_tl(theme::radius_sm()).cursor(gpui::CursorStyle::ResizeUpLeftDownRight))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.overlay_drag = Some(OverlayDrag { kind, start: e.position, rect });
+            }))
             .into_any_element()
     }
 
@@ -313,5 +312,76 @@ impl WatchPage {
             cx.listener(|this, _, _, cx| this.exit_pip(cx)),
         )
         .into_any_element()
+    }
+}
+
+const OVERLAY_MIN_W: f32 = 0.12;
+const OVERLAY_MIN_H: f32 = 0.15;
+
+fn drag_overlay_rect(rect: [f32; 4], dx: f32, dy: f32, kind: OverlayDragKind) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    match kind {
+        OverlayDragKind::Move => [(x + dx).clamp(0.0, 1.0 - w), (y + dy).clamp(0.0, 1.0 - h), w, h],
+        OverlayDragKind::Right => [x, y, (w + dx).clamp(OVERLAY_MIN_W, 1.0 - x), (h + dy).clamp(OVERLAY_MIN_H, 1.0 - y)],
+        OverlayDragKind::Left => {
+            let right = x + w;
+            let left = (x + dx).clamp(0.0, (right - OVERLAY_MIN_W).max(0.0));
+            [left, y, right - left, (h + dy).clamp(OVERLAY_MIN_H, 1.0 - y)]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OVERLAY_MIN_H, OVERLAY_MIN_W, OverlayDragKind, drag_overlay_rect};
+
+    fn assert_rect(got: [f32; 4], want: [f32; 4]) {
+        for (g, w) in got.into_iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "got {got:?}, want {want:?}");
+        }
+    }
+
+    #[test]
+    fn drags_both_corners_and_keeps_the_opposite_edges() {
+        let rect = [0.72, 0.06, 0.26, 0.6];
+        assert_rect(drag_overlay_rect(rect, -0.1, 0.2, OverlayDragKind::Right), [0.72, 0.06, 0.16, 0.8]);
+        assert_rect(drag_overlay_rect(rect, -0.1, 0.2, OverlayDragKind::Left), [0.62, 0.06, 0.36, 0.8]);
+        assert_rect(drag_overlay_rect(rect, 0.1, -0.05, OverlayDragKind::Left), [0.82, 0.06, 0.16, 0.55]);
+    }
+
+    #[test]
+    fn both_corners_stop_at_the_minimum_size() {
+        let rect = [0.72, 0.06, 0.26, 0.6];
+        assert_rect(drag_overlay_rect(rect, -5.0, -5.0, OverlayDragKind::Right), [0.72, 0.06, OVERLAY_MIN_W, OVERLAY_MIN_H]);
+        assert_rect(drag_overlay_rect(rect, 5.0, -5.0, OverlayDragKind::Left), [0.86, 0.06, OVERLAY_MIN_W, OVERLAY_MIN_H]);
+    }
+
+    #[test]
+    fn left_drag_keeps_the_right_edge_fixed() {
+        let rect = [0.72, 0.06, 0.26, 0.6];
+        let right = rect[0] + rect[2];
+        for dx in [-0.5, -0.1, 0.0, 0.1, 0.5] {
+            let [x, y, w, h] = drag_overlay_rect(rect, dx, 0.1, OverlayDragKind::Left);
+            assert!((x + w - right).abs() < 1e-5, "dx {dx}: {x} + {w} != {right}");
+            assert!(w >= OVERLAY_MIN_W - 1e-5);
+            assert_eq!(y, 0.06);
+            assert!((h - 0.7).abs() < 1e-5, "h {h}");
+        }
+    }
+
+    #[test]
+    fn resizes_stop_at_the_video_edges() {
+        let rect = [0.72, 0.06, 0.26, 0.6];
+        assert_rect(drag_overlay_rect(rect, 5.0, 5.0, OverlayDragKind::Right), [0.72, 0.06, 1.0 - 0.72, 1.0 - 0.06]);
+        assert_rect(drag_overlay_rect(rect, -5.0, 0.0, OverlayDragKind::Left), [0.0, 0.06, 0.98, 0.6]);
+        assert_rect(drag_overlay_rect(rect, 0.0, 5.0, OverlayDragKind::Left), [0.72, 0.06, 0.26, 1.0 - 0.06]);
+    }
+
+    #[test]
+    fn moving_the_panel_stays_in_the_video_and_keeps_its_size() {
+        let rect = [0.72, 0.06, 0.26, 0.6];
+        assert_rect(drag_overlay_rect(rect, -0.5, 0.2, OverlayDragKind::Move), [0.22, 0.26, 0.26, 0.6]);
+        assert_rect(drag_overlay_rect(rect, -5.0, 5.0, OverlayDragKind::Move), [0.0, 0.4, 0.26, 0.6]);
+        assert_rect(drag_overlay_rect(rect, 5.0, 5.0, OverlayDragKind::Move), [1.0 - 0.26, 1.0 - 0.6, 0.26, 0.6]);
     }
 }

@@ -336,6 +336,7 @@ impl ChatView {
             .flex_col()
             .gap_1p5()
             .p_2()
+            .when(theme::is_chat_overlay(), |d| d.pb(px(14.)))
             .bg(theme::chat_surface())
             .children(completion)
             .children(picker)
