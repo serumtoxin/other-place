@@ -142,7 +142,6 @@ fn blacken(p: Palette) -> Palette {
     let dim = |c: Hsla, f: f32| Hsla { l: c.l * f, ..c };
     Palette {
         bg: c(0x000000),
-        well: c(0x000000),
         surface: dim(p.surface, 0.45),
         surface_2: dim(p.surface_2, 0.55),
         surface_3: dim(p.surface_3, 0.65),
@@ -522,5 +521,68 @@ mod tests {
         assert!(contrast(on_accent(), accent()) >= 4.5);
         assert!(contrast(on_media(), live()) >= 4.5);
         assert!(contrast(on_marker(), marker()) >= 4.5);
+    }
+
+    fn rgb_of(c: Hsla) -> [f32; 3] {
+        let c = c.to_rgb();
+        [c.r, c.g, c.b]
+    }
+
+    fn over(fg: Hsla, bg: Hsla) -> [f32; 3] {
+        let (f, b) = (fg.to_rgb(), bg.to_rgb());
+        [f.r * f.a + b.r * (1. - f.a), f.g * f.a + b.g * (1. - f.a), f.b * f.a + b.b * (1. - f.a)]
+    }
+
+    fn rgb_contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let lum = |c: [f32; 3]| {
+            let ch = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+        };
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn every_scheme_keeps_page_ink_and_control_fills_visible() {
+        for scheme in [Scheme::Light, Scheme::Dark, Scheme::Oled] {
+            let (id, pal, _) = resolve("ink", scheme);
+            for (name, ink) in [
+                ("text", pal.text),
+                ("text_muted", pal.text_muted),
+                ("text_dim", pal.text_dim),
+                ("accent", pal.accent),
+                ("accent_hover", pal.accent_hover),
+                ("success", pal.success),
+                ("danger", pal.danger),
+                ("secondary", pal.secondary),
+            ] {
+                let ratio = contrast(ink, pal.bg);
+                assert!(ratio >= 4.5, "{id}: {name} on bg is only {ratio:.2}");
+                let ratio = contrast(ink, pal.surface_2);
+                assert!(ratio >= 4.5, "{id}: {name} on floating surface_2 is only {ratio:.2}");
+            }
+            assert!(contrast(pal.on_accent, pal.accent) >= 4.5, "{id}: on_accent on accent");
+            assert!(contrast(pal.on_marker, pal.marker) >= 4.5, "{id}: on_marker on marker");
+            let well = contrast(pal.well, pal.bg);
+            assert!(well > 1.02, "{id}: fields and secondary buttons vanish into bg ({well:.3})");
+            let float = contrast(pal.surface_2, pal.bg);
+            assert!(float > 1.05, "{id}: floating menus vanish into bg ({float:.3})");
+
+            let accent_ink = readable_on(pal.accent, pal.bg, 4.5);
+            let selected = over(pal.accent_soft, pal.bg);
+            let hover = over(pal.hover, pal.bg);
+            for (label, bg) in [("selected row", selected), ("hovered row", hover)] {
+                for (name, ink) in [("text", pal.text), ("text_muted", pal.text_muted), ("accent_ink", accent_ink)] {
+                    let ratio = rgb_contrast(rgb_of(ink), bg);
+                    assert!(ratio >= 4.5, "{id}: {name} on {label} is only {ratio:.2}");
+                }
+                assert!(rgb_contrast(bg, rgb_of(pal.bg)) > 1.05, "{id}: {label} wash vanishes into bg");
+            }
+            let toast_hover = over(pal.hover, pal.surface_2);
+            for (name, ink) in [("text", pal.text), ("text_muted", pal.text_muted)] {
+                let ratio = rgb_contrast(rgb_of(ink), toast_hover);
+                assert!(ratio >= 4.5, "{id}: {name} on hovered toast is only {ratio:.2}");
+            }
+        }
     }
 }

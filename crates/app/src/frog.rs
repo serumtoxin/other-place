@@ -1204,15 +1204,15 @@ impl Painter<'_> {
         let u = t - a.tp - OUT;
         let paper = theme::bg();
         if a.kind == Kind::Touch {
-            self.fill(b, gpui::black(), 1.);
+            self.fill(b, theme::video_bg(), 1.);
             self.pic(&a.img, v, v);
             return;
         }
         if a.in_watch {
-            self.fill(b, gpui::black(), 1.);
+            self.fill(b, theme::video_bg(), 1.);
             if let Some(prev) = &a.prev {
                 self.pic(&Pic::Frame(prev.clone()), v, v);
-                self.fill(b, gpui::black(), ease(u, 10., 120.));
+                self.fill(b, theme::video_bg(), ease(u, 10., 120.));
             }
         } else {
             let covered = ease(u, 15., 150.);
@@ -1231,7 +1231,7 @@ impl Painter<'_> {
                 self.fill(p, paper, covered);
             } else {
                 self.around(p, b, paper, 1. - ease(u, 160., 300.));
-                self.fill(b, paper, 1.);
+                self.fill(b, theme::video_bg(), 1.);
             }
         }
         if u > 0. {
@@ -1244,7 +1244,7 @@ impl Painter<'_> {
                     fold: &|v| a.fold(u, depth, v),
                     top: a.tab.y + 15.,
                     hem: ease(u, 0., 30.) * (1. - seg(u, 318., 340.)),
-                    hem_color: if a.in_watch { gpui::black() } else { paper },
+                    hem_color: theme::video_bg(),
                 },
             );
         }
@@ -1314,7 +1314,7 @@ impl Painter<'_> {
 
     fn hold_under(&mut self, a: &Act) {
         let (b, v) = (a.video, a.picture());
-        let bars = if a.in_watch { gpui::black() } else { theme::bg() };
+        let bars = theme::video_bg();
         if a.live < 0. {
             self.fill(b, bars, 1.);
             self.pic(&a.img, v, v);

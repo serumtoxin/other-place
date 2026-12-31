@@ -155,7 +155,7 @@ pub fn channel_info_bar(
         .px_4()
         .when(compact, |d| d.py_2p5())
         .when(!compact, |d| d.py_3())
-        .bg(theme::surface())
+        .bg(theme::bg())
         .border_t(theme::border_px())
         .border_color(theme::border());
 

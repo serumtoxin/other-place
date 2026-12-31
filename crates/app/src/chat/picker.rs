@@ -238,7 +238,7 @@ impl Render for EmotePicker {
                                 .hover(|s| s.bg(theme::hover()))
                                 .child(super::line_element::AnimatedImage::new(e.url.clone(), px(CELL - 4.), px(28.), tick.clone()))
                                 .when(fav, |d| {
-                                    d.child(div().absolute().top_0().right_0().child(crate::widgets::icon("star").size(px(9.)).text_color(theme::readable_on(theme::marker(), theme::surface(), 3.))))
+                                    d.child(div().absolute().top_0().right_0().child(crate::widgets::icon("star").size(px(9.)).text_color(theme::readable_on(theme::marker(), theme::surface_2(), 3.))))
                                 })
                                 .when(!usable, |d| d.opacity(0.3).cursor_default())
                                 .tooltip(move |window, cx| {

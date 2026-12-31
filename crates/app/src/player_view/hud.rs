@@ -97,7 +97,7 @@ impl PlayerView {
             .items_center()
             .justify_center()
             .gap_4()
-            .bg(theme::well())
+            .bg(theme::bg())
             .child(
                 div()
                     .size(px(72.))

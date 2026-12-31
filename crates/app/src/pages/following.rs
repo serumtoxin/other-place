@@ -218,7 +218,7 @@ impl FollowingPage {
             .pb_0p5()
             .px_1();
         head = match section {
-            FollowSection::Favorites => head.child(icon("star").size_4().text_color(theme::readable_on(theme::marker(), theme::surface(), 3.))),
+            FollowSection::Favorites => head.child(icon("star").size_4().text_color(theme::readable_on(theme::marker(), theme::bg(), 3.))),
             FollowSection::Folder(id) => head.child(
                 div()
                     .id(SharedStr::from(format!("collapse-{id}")))

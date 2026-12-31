@@ -238,7 +238,7 @@ impl ChatView {
                 .mt_2()
                 .mb_1()
                 .rounded(theme::radius_md())
-                .bg(theme::surface_2())
+                .bg(theme::chat_surface())
                 .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                     if this.line_shared.has_selection() {
                         this.line_shared.clear_selection();
@@ -294,8 +294,8 @@ impl ChatView {
                             d.child(
                                 div().absolute().left_0().right_0().bottom_0().h(px(18.)).bg(gpui::linear_gradient(
                                     180.,
-                                    gpui::linear_color_stop(theme::bg().opacity(0.), 0.),
-                                    gpui::linear_color_stop(theme::bg(), 1.),
+                                    gpui::linear_color_stop(theme::chat_surface().opacity(0.), 0.),
+                                    gpui::linear_color_stop(theme::chat_surface(), 1.),
                                 )),
                             )
                         }),

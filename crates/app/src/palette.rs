@@ -158,8 +158,8 @@ impl Render for Palette {
                 .h(px(30.))
                 .px_4()
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme::surface_2()))
-                .hover(|s| s.bg(theme::surface_2()))
+                .when(on, |d| d.bg(theme::accent_soft()))
+                .hover(|s| s.bg(if on { theme::accent_soft() } else { theme::hover() }))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.run(entry.clone(), cx);
@@ -173,7 +173,7 @@ impl Render for Palette {
                         .child(div().text_color(theme::text()).child(rest)),
                 )
                 .child(div().flex_1())
-                .child(widgets::mono(10.5).text_color(theme::text_dim()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
+                .child(widgets::mono(10.5).text_color(theme::text_muted()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
         });
         div()
             .absolute()
