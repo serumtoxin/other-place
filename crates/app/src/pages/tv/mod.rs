@@ -14,7 +14,7 @@ use twitch::gql::StreamCard;
 use crate::chat::dock::ChatDock;
 use crate::nav::{self, NavRequest};
 use crate::pages::pip::{self, PipOwner, PipView};
-use crate::player_view::{PlayerEvent, PlayerView};
+use crate::player_view::{FullscreenSync, PlayerEvent, PlayerView};
 use crate::theme;
 use crate::widgets::input::TextInput;
 
@@ -79,7 +79,8 @@ pub struct TvPage {
     on_page: bool,
     pub fullscreen: bool,
     pub theater: bool,
-    fullscreen_changed_at: Option<Instant>,
+    fullscreen_sync: FullscreenSync,
+    fullscreen_wake: Option<Task<()>>,
     pip: Option<WindowHandle<PipView>>,
     buttons_hidden: bool,
     hide_buttons: Option<Task<()>>,
@@ -133,7 +134,8 @@ impl TvPage {
             on_page: false,
             fullscreen: false,
             theater: false,
-            fullscreen_changed_at: None,
+            fullscreen_sync: FullscreenSync::default(),
+            fullscreen_wake: None,
             pip: None,
             buttons_hidden: false,
             hide_buttons: None,
@@ -202,12 +204,9 @@ impl TvPage {
         match ev {
             PlayerEvent::ToggleFullscreen if self.pip.is_some() => self.exit_pip(cx),
             PlayerEvent::ToggleFullscreen => self.set_fullscreen(!self.fullscreen, window, cx),
+            PlayerEvent::ExitFullscreen if self.pip.is_some() => self.exit_pip(cx),
             PlayerEvent::ExitFullscreen => {
-                if self.fullscreen {
-                    self.set_fullscreen(false, window, cx)
-                } else if self.theater {
-                    self.toggle_theater(window, cx)
-                }
+                self.escape(window, cx);
             }
             PlayerEvent::ToggleTheater => self.toggle_theater(window, cx),
             PlayerEvent::TogglePip => self.toggle_pip(window, cx),
@@ -219,16 +218,59 @@ impl TvPage {
         if self.fullscreen == on {
             return;
         }
-        if self.fullscreen_changed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) {
-            return;
-        }
-        self.fullscreen_changed_at = Some(Instant::now());
         self.fullscreen = on;
-        if window.is_fullscreen() != on {
+        if self.fullscreen_sync.requested(on, window.is_fullscreen(), Instant::now()) {
             window.toggle_fullscreen();
         }
         cx.emit(TvEvent::LayoutChanged);
         cx.notify();
+        self.wake_fullscreen(window, cx);
+    }
+
+    fn sync_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.fullscreen_sync.sync(self.fullscreen, window.is_fullscreen(), Instant::now());
+        if step.toggle {
+            window.toggle_fullscreen();
+        }
+        if let Some(on) = step.adopted {
+            self.fullscreen = on;
+            cx.emit(TvEvent::LayoutChanged);
+            cx.notify();
+        }
+    }
+
+    fn wake_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.fullscreen_sync.is_pending() {
+            return;
+        }
+        self.fullscreen_wake = Some(cx.spawn_in(window, async move |this: WeakEntity<TvPage>, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(25)).await;
+            let pending = this
+                .update_in(cx, |this, window, cx| {
+                    this.sync_fullscreen(window, cx);
+                    this.fullscreen_sync.is_pending()
+                })
+                .unwrap_or(false);
+            if !pending {
+                break;
+            }
+        }));
+    }
+
+    pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.cat_open {
+            self.close_category_picker(window, cx);
+            return true;
+        }
+        if self.fullscreen {
+            self.set_fullscreen(false, window, cx);
+            true
+        } else if self.theater {
+            self.toggle_theater(window, cx);
+            true
+        } else {
+            false
+        }
     }
 
     fn toggle_theater(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,11 +364,7 @@ impl TvPage {
 
 impl Render for TvPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settling = self.fullscreen_changed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
-        if self.fullscreen && !window.is_fullscreen() && !settling {
-            self.fullscreen = false;
-            cx.emit(TvEvent::LayoutChanged);
-        }
+        self.sync_fullscreen(window, cx);
         let since = self.switched_at.elapsed();
         let static_on = since < Duration::from_millis(STATIC_MS);
         let osd = since < Duration::from_secs(4);

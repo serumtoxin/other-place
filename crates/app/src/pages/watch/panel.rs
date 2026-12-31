@@ -61,20 +61,67 @@ impl WatchPage {
         if self.fullscreen == on {
             return;
         }
-        if self.fullscreen_changed_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(900)) {
-            return;
-        }
-        self.fullscreen_changed_at = Some(std::time::Instant::now());
         self.fullscreen = on;
         if on {
             self.overlay_fullscreen = self.app_state.read(cx).settings.layout.overlay_chat_fullscreen;
         }
         self.sync_players(cx);
-        if window.is_fullscreen() != on {
+        if self.fullscreen_sync.requested(on, window.is_fullscreen(), std::time::Instant::now()) {
             window.toggle_fullscreen();
         }
         cx.emit(WatchEvent::FullscreenChanged(on));
         cx.notify();
+        self.wake_fullscreen(window, cx);
+    }
+
+    pub(super) fn sync_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.fullscreen_sync.sync(self.fullscreen, window.is_fullscreen(), std::time::Instant::now());
+        if step.toggle {
+            window.toggle_fullscreen();
+        }
+        if let Some(on) = step.adopted {
+            self.fullscreen = on;
+            if on {
+                self.overlay_fullscreen = self.app_state.read(cx).settings.layout.overlay_chat_fullscreen;
+            }
+            self.sync_players(cx);
+            cx.emit(WatchEvent::FullscreenChanged(on));
+            cx.notify();
+        }
+    }
+
+    fn wake_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.fullscreen_sync.is_pending() {
+            return;
+        }
+        self.fullscreen_wake = Some(cx.spawn_in(window, async move |this: gpui::WeakEntity<WatchPage>, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(25)).await;
+            let pending = this
+                .update_in(cx, |this, window, cx| {
+                    this.sync_fullscreen(window, cx);
+                    this.fullscreen_sync.is_pending()
+                })
+                .unwrap_or(false);
+            if !pending {
+                break;
+            }
+        }));
+    }
+
+    pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.tab_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.fullscreen {
+            self.set_fullscreen(false, window, cx);
+            true
+        } else if self.theater {
+            self.toggle_theater(cx);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn in_pip(&self) -> bool {

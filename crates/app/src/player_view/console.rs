@@ -53,8 +53,8 @@ impl ConsoleView {
             i.max_len = Some(300);
             i
         });
-        let sub = cx.subscribe_in(&input, window, |this: &mut ConsoleView, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Submit => this.save_bookmark(cx),
+        let sub = cx.subscribe_in(&input, window, |this: &mut ConsoleView, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Submit => this.save_bookmark(window, cx),
             InputEvent::Escape => {
                 this.bookmarking = None;
                 cx.notify();
@@ -67,7 +67,7 @@ impl ConsoleView {
         cx.notify();
     }
 
-    fn save_bookmark(&mut self, cx: &mut Context<Self>) {
+    fn save_bookmark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((input, time, _)) = self.bookmarking.take() else { return };
         let Some(info) = self.vod_info(cx) else { return };
         let now = chrono::Utc::now();
@@ -83,6 +83,9 @@ impl ConsoleView {
             created_at: now.timestamp(),
         };
         self.app_state.update(cx, |s, cx| s.add_vod_bookmark(b, cx));
+        if let Some(pv) = self.pv.upgrade() {
+            pv.update(cx, |pv, cx| pv.grab_focus(window, cx));
+        }
         cx.notify();
     }
 
@@ -109,7 +112,7 @@ impl ConsoleView {
                                 "save-bookmark",
                                 "Save",
                                 widgets::ButtonStyle::Primary,
-                                cx.listener(|this, _, _, cx| this.save_bookmark(cx)),
+                                cx.listener(|this, _, window, cx| this.save_bookmark(window, cx)),
                             )),
                     ),
             )
@@ -302,6 +305,9 @@ impl ConsoleView {
             .size_full()
             .flex()
             .gap(gap)
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                let _ = this.pv.update(cx, |pv, cx| pv.grab_focus(window, cx));
+            }))
             .when(narrow, |d| d.flex_col().justify_center().gap_1().px_3())
             .when(!narrow, |d| d.items_center().px_4())
             .when(!floating, |d| d.bg(theme::bg()).border_t(theme::border_px()).border_color(theme::border()))

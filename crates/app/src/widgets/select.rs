@@ -76,6 +76,8 @@ impl RenderOnce for Select {
         let upwards = self.upwards;
         let compact = self.compact;
         let open_toggle = open.clone();
+        let open_escape = open.clone();
+        let open_close = open.clone();
         let dismiss_key = format!("select:{:?}", self.id);
         let focus_handle = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
@@ -135,6 +137,22 @@ impl RenderOnce for Select {
                         }
                     })
                     .track_focus(&focus_handle)
+                    .on_action(move |_: &crate::player_view::ExitFullscreen, _, cx| {
+                        if *open_escape.read(cx) {
+                            open_escape.update(cx, |o, _| *o = false);
+                            cx.stop_propagation();
+                        } else {
+                            cx.propagate();
+                        }
+                    })
+                    .on_action(move |_: &crate::root::CloseSettings, _, cx| {
+                        if *open_close.read(cx) {
+                            open_close.update(cx, |o, _| *o = false);
+                            cx.stop_propagation();
+                        } else {
+                            cx.propagate();
+                        }
+                    })
                     .focus_visible(|s| s.shadow(theme::focus_ring())),
             )
             .when(is_open, |d| {

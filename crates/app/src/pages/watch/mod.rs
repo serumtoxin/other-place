@@ -6,13 +6,13 @@ pub mod tabs;
 
 use gpui::{
     AppContext, Context, Entity, EventEmitter, Focusable, InteractiveElement,
-    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render, Styled, Subscription, Window,
-    div, px,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Render, Styled, Subscription, Task,
+    Window, div, px,
 };
 use twitch::gql::{Profile, SocialLink, StreamCard};
 
 use crate::chat::dock::ChatDock;
-use crate::player_view::{PlayerEvent, PlayerView, WatchInfo};
+use crate::player_view::{FullscreenSync, PlayerEvent, PlayerView, WatchInfo};
 use crate::settings::MultistreamLayout;
 use crate::state::AppState;
 use crate::theme;
@@ -116,7 +116,8 @@ pub struct WatchPage {
     pub theater: bool,
     buttons_hidden: bool,
     hide_buttons: Option<gpui::Task<()>>,
-    fullscreen_changed_at: Option<std::time::Instant>,
+    fullscreen_sync: FullscreenSync,
+    fullscreen_wake: Option<Task<()>>,
     overlay_theater: bool,
     overlay_fullscreen: bool,
     pip: Option<(gpui::WindowHandle<super::pip::PipView>, Entity<PlayerView>)>,
@@ -156,7 +157,8 @@ impl WatchPage {
             about_open: false,
             fullscreen: false,
             theater: false,
-            fullscreen_changed_at: None,
+            fullscreen_sync: FullscreenSync::default(),
+            fullscreen_wake: None,
             buttons_hidden: false,
             hide_buttons: None,
             overlay_theater: false,
@@ -190,12 +192,9 @@ impl WatchPage {
         let subs = vec![cx.subscribe_in(&player, window, |this: &mut WatchPage, from, ev: &PlayerEvent, window, cx| match ev {
             PlayerEvent::ToggleFullscreen if this.is_pip(from) => this.exit_pip(cx),
             PlayerEvent::ToggleFullscreen => this.set_fullscreen(!this.fullscreen, window, cx),
+            PlayerEvent::ExitFullscreen if this.is_pip(from) => this.exit_pip(cx),
             PlayerEvent::ExitFullscreen => {
-                if this.fullscreen {
-                    this.set_fullscreen(false, window, cx)
-                } else if this.theater {
-                    this.toggle_theater(cx)
-                }
+                this.escape(window, cx);
             }
             PlayerEvent::ToggleTheater => this.toggle_theater(cx),
             PlayerEvent::TogglePip => this.toggle_pip(window, cx),
@@ -224,11 +223,7 @@ impl Render for WatchPage {
                 self.buttons_hidden = false;
             }
         }
-        let settling = self.fullscreen_changed_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500));
-        if self.fullscreen && !window.is_fullscreen() && !settling {
-            self.fullscreen = false;
-            cx.emit(WatchEvent::FullscreenChanged(false));
-        }
+        self.sync_fullscreen(window, cx);
         let settings = self.app_state.read(cx).settings.clone();
         let overlay = settings.layout.chat_visible
             && ((self.fullscreen && self.overlay_fullscreen) || (self.theater && !self.fullscreen && self.overlay_theater));

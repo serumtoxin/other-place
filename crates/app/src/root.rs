@@ -315,6 +315,14 @@ impl Root {
         w.fullscreen || w.theater || w.in_pip()
     }
 
+    fn escape_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.route {
+            Route::Watch => self.watch.update(cx, |w, cx| w.escape(window, cx)),
+            Route::Tv => self.tv.update(cx, |t, cx| t.escape(window, cx)),
+            _ => false,
+        }
+    }
+
     /// Shows the player and starts the stream at once; the frog plays on top meanwhile.
     fn enter_watch(
         &mut self,
@@ -768,10 +776,10 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.set_settings_open(true, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseSettings, _, cx| {
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| {
                 if this.settings_open {
                     this.set_settings_open(false, cx);
-                } else {
+                } else if !this.escape_page(window, cx) {
                     cx.propagate();
                 }
             }))
