@@ -85,7 +85,7 @@ impl PlayerView {
             )
     }
 
-    pub(super) fn render_audio_only(&self, s: &Status) -> AnyElement {
+    pub(super) fn render_audio_only(&self, s: &Status, cx: &mut Context<Self>) -> AnyElement {
         let name = self.info.as_ref().map(|i| i.channel_name.clone()).unwrap_or_default();
         let best = s.qualities.iter().find(|q| !q.to_lowercase().contains("audio")).cloned();
         let player = self.player.clone();
@@ -98,6 +98,7 @@ impl PlayerView {
             .justify_center()
             .gap_4()
             .bg(theme::bg())
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.grab_focus(window, cx)))
             .child(
                 div()
                     .size(px(72.))
@@ -129,6 +130,7 @@ impl PlayerView {
             .items_center()
             .justify_center()
             .gap_2()
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.grab_focus(window, cx)))
             .child(
                 widgets::mono(16.)
                     .relative()
@@ -238,6 +240,7 @@ impl PlayerView {
                     .text_xs()
                     .line_height(px(16.))
                     .text_color(theme::on_media())
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.grab_focus(window, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(icon("volume-x").size_3p5().flex_none().text_color(theme::danger()))
                     .child(div().flex_initial().min_w_0().overflow_hidden().child(message))
@@ -264,6 +267,7 @@ impl PlayerView {
             .bottom_0()
             .left_0()
             .right_0()
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.grab_focus(window, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.controls_hovered = *hovered;

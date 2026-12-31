@@ -1,8 +1,10 @@
 mod console;
+mod fullscreen;
 mod hud;
 mod surface;
 
 pub use console::ConsoleView;
+pub(crate) use fullscreen::FullscreenSync;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -146,6 +148,10 @@ impl Focusable for PlayerView {
 }
 
 impl PlayerView {
+    pub(super) fn grab_focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let app_state = AppState::global(cx);
         let ps = app_state.read(cx).settings.player.clone();
@@ -506,7 +512,7 @@ impl Render for PlayerView {
                             }
                         })),
                 )
-                .when(audio_only && s.state != PlaybackState::Error, |d| d.child(self.render_audio_only(&s)))
+                .when(audio_only && s.state != PlaybackState::Error, |d| d.child(self.render_audio_only(&s, cx)))
                 .when_some(overlay_text, |d, text| {
                     d.child(self.render_status_overlay(text, s.state == PlaybackState::Error, cx))
                 })
