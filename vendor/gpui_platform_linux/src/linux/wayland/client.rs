@@ -263,6 +263,8 @@ pub struct Globals {
     pub gesture_manager: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
+    // Other Place: whether the compositor is Hyprland, for PopUp window parenting.
+    pub hyprland: bool,
     pub executor: ForegroundExecutor,
     pub frame_ping: Ping,
 }
@@ -276,6 +278,9 @@ impl Globals {
         frame_ping: Ping,
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
+        let hyprland = globals
+            .contents()
+            .with_list(|list| list.iter().any(|global| global.interface.starts_with("hyprland_")));
         Ok(Globals {
             activation: globals.bind(&qh, 1..=1, ()).ok(),
             compositor: globals
@@ -314,6 +319,7 @@ impl Globals {
             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
             system_bell: globals.bind(&qh, 1..=1, ()).ok(),
+            hyprland,
             executor,
             qh,
             frame_ping,
@@ -1338,7 +1344,22 @@ impl WaylandConnection {
                 });
                 (Some(parent), popup_grab.flatten())
             }
-            _ => (state.keyboard_focused_window.clone(), None),
+            _ => (
+                state.keyboard_focused_window.clone().or_else(|| {
+                    // Other Place: a PopUp opens on the foreground executor, after the key that
+                    // asked for it may have lost focus; fall back to the only remaining window.
+                    if params.kind == WindowKind::PopUp {
+                        let mut windows = state.windows.values();
+                        match (windows.next(), windows.next()) {
+                            (Some(only), None) => Some(only.clone()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                }),
+                None,
+            ),
         };
 
         let target_output = params.display_id.and_then(|display_id| {

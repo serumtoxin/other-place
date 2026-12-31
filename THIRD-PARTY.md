@@ -28,6 +28,10 @@ containing "Other Place":
   - `wgpu_video.rs`, `wgpu_renderer.rs`, `shaders.wgsl`, `gpui_renderer_wgpu.rs`,
     `Cargo.toml`, `wayland/window.rs`, `x11/window.rs`: video decoded by VA-API
     is drawn straight from the decoder's dmabufs via wgpu's Vulkan HAL (Linux).
+- `vendor/gpui_platform_linux`:
+  - `src/linux/wayland/window.rs`, `src/linux/wayland/client.rs`: `WindowKind::PopUp`
+    windows (picture-in-picture) get an `xdg_toplevel` parent on Hyprland so they
+    open floating; other Wayland compositors keep them unparented.
 
 `crates/app/src/widgets/input.rs` is adapted from gpui's `input` example and
 is under the same license.
