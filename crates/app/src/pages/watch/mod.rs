@@ -29,9 +29,16 @@ pub enum WatchEvent {
     Closed,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum OverlayDragKind {
+    Move,
+    Left,
+    Right,
+}
+
 #[derive(Clone, Copy)]
 struct OverlayDrag {
-    resize: bool,
+    kind: OverlayDragKind,
     start: gpui::Point<gpui::Pixels>,
     rect: [f32; 4],
 }
