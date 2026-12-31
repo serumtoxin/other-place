@@ -450,7 +450,7 @@ impl Render for PlayerView {
         if audio_only {
             self.frame = None;
         }
-        let video = self.video_surface(audio_only, theme::bg());
+        let video = self.video_surface(audio_only, theme::video_bg());
 
         let docked = self.console && !self.console_overlay;
         let floating = self.console && self.console_overlay;

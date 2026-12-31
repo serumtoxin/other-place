@@ -239,7 +239,7 @@ impl WatchPage {
                 .flex_none()
                 .max_h(px(240.))
                 .overflow_y_scroll()
-                .bg(theme::surface())
+                .bg(theme::bg())
                 .border_t(theme::border_px())
                 .border_color(theme::border())
                 .child(widgets::section_title("About"))

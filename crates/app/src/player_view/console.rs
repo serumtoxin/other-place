@@ -203,7 +203,7 @@ impl ConsoleView {
                             "mark-watched",
                             "check",
                             if watched_until.is_some() {
-                                theme::readable_on(theme::success(), theme::surface(), 3.)
+                                theme::readable_on(theme::success(), theme::bg(), 4.5)
                             } else {
                                 theme::text()
                             },
@@ -304,7 +304,7 @@ impl ConsoleView {
             .gap(gap)
             .when(narrow, |d| d.flex_col().justify_center().gap_1().px_3())
             .when(!narrow, |d| d.items_center().px_4())
-            .when(!floating, |d| d.bg(theme::surface()).border_t(theme::border_px()).border_color(theme::border()))
+            .when(!floating, |d| d.bg(theme::bg()).border_t(theme::border_px()).border_color(theme::border()))
             .child(head)
             .child(tail)
     }

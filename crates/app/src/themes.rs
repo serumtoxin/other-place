@@ -165,7 +165,7 @@ fn ink_night() -> Palette {
         border: c(0x34302b),
         text: c(0xe6dfcf),
         text_muted: c(0xa8a090),
-        text_dim: c(0x8c8576),
+        text_dim: c(0x948d7d),
         accent: c(0x86a25a),
         accent_hover: c(0x93ae66),
         on_accent: c(0x141312),

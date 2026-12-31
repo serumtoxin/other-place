@@ -404,7 +404,7 @@ impl Render for Notifier {
                     .rounded(theme::radius_md())
                     .bg(theme::surface_2())
                     .shadow(theme::popover_shadow())
-                    .when(clickable, |d| d.cursor_pointer().hover(|s| s.bg(theme::surface_3())))
+                    .when(clickable, |d| d.cursor_pointer().hover(|s| s.bg(theme::hover())))
                     .child(
                         div()
                             .flex()

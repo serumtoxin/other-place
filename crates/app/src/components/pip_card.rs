@@ -15,7 +15,7 @@ pub fn pip_placeholder(
         .flex()
         .items_center()
         .justify_center()
-        .bg(theme::well())
+        .bg(theme::bg())
         .child(
             div()
                 .flex()
