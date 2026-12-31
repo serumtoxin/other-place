@@ -12,6 +12,8 @@ pub(crate) struct FullscreenStep {
 /// state. Native toggles can land asynchronously (macOS animates the transition,
 /// Wayland waits for a configure, Windows applies on the next task), so a request
 /// against one still in flight waits for it to land and then toggles back.
+/// Fullscreen the system started on its own leaves the page's normal layout
+/// alone; only a native exit while the player asked for fullscreen is adopted.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FullscreenSync {
     pending: Option<(bool, Instant)>,
@@ -33,7 +35,7 @@ impl FullscreenSync {
     }
 
     /// Observe the window's native state. Returns whether to toggle the window and
-    /// the native state to adopt when the system changed fullscreen on its own.
+    /// the native state to adopt when the system exited fullscreen on its own.
     pub(crate) fn sync(&mut self, desired: bool, native: bool, now: Instant) -> FullscreenStep {
         if let Some((target, started)) = self.pending {
             if native == target {
@@ -49,8 +51,8 @@ impl FullscreenSync {
             }
             self.pending = None;
         }
-        if native != desired {
-            return FullscreenStep { toggle: false, adopted: Some(native) };
+        if desired && !native {
+            return FullscreenStep { toggle: false, adopted: Some(false) };
         }
         FullscreenStep::default()
     }
@@ -108,32 +110,42 @@ mod tests {
     }
 
     #[test]
-    fn system_exit_and_entry_are_adopted() {
+    fn system_exit_is_adopted_and_system_entry_is_left_alone() {
         let mut sync = FullscreenSync::default();
         let t = Instant::now();
+        assert_eq!(sync.sync(false, true, t), FullscreenStep::default());
+        assert_eq!(sync.sync(false, true, t + Duration::from_millis(100)), FullscreenStep::default());
         assert_eq!(
-            sync.sync(true, false, t),
+            sync.sync(true, false, t + Duration::from_millis(200)),
             FullscreenStep { toggle: false, adopted: Some(false) }
-        );
-        assert_eq!(
-            sync.sync(false, true, t),
-            FullscreenStep { toggle: false, adopted: Some(true) }
         );
     }
 
     #[test]
-    fn an_ignored_toggle_falls_back_to_the_native_state() {
+    fn player_fullscreen_over_system_fullscreen_still_exits_native() {
+        let mut sync = FullscreenSync::default();
+        let t = Instant::now();
+        assert_eq!(sync.sync(false, true, t), FullscreenStep::default());
+        assert!(!sync.requested(true, true, t + Duration::from_millis(100)));
+        assert_eq!(sync.sync(true, true, t + Duration::from_millis(150)), FullscreenStep::default());
+        assert!(sync.requested(false, true, t + Duration::from_millis(200)));
+        assert_eq!(sync.sync(false, true, t + Duration::from_millis(250)), FullscreenStep::default());
+        assert_eq!(sync.sync(false, false, t + Duration::from_millis(300)), FullscreenStep::default());
+        assert!(!sync.is_pending());
+    }
+
+    #[test]
+    fn an_ignored_exit_keeps_the_normal_layout() {
         let mut sync = FullscreenSync::default();
         let t = Instant::now();
         assert!(sync.requested(true, false, t));
         assert_eq!(sync.sync(true, true, t), FullscreenStep::default());
         assert!(sync.requested(false, true, t));
         assert_eq!(sync.sync(false, true, t + Duration::from_millis(500)), FullscreenStep::default());
-        assert_eq!(
-            sync.sync(false, true, t + Duration::from_millis(1600)),
-            FullscreenStep { toggle: false, adopted: Some(true) }
-        );
+        assert_eq!(sync.sync(false, true, t + Duration::from_millis(1600)), FullscreenStep::default());
         assert!(!sync.is_pending());
+        assert_eq!(sync.sync(false, true, t + Duration::from_millis(1700)), FullscreenStep::default());
+        assert!(!sync.requested(true, true, t + Duration::from_millis(1800)));
     }
 
     #[test]
