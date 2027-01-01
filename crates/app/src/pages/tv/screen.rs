@@ -100,7 +100,7 @@ impl TvPage {
                             .flex_row()
                             .items_center()
                             .gap_3()
-                            .child(widgets::mono(13.).text_color(theme::accent_ink()).child("ch"))
+                            .child(widgets::mono(theme::text::MD).text_color(theme::accent_ink()).child("ch"))
                             .child(
                                 widgets::display_text(if self.channel_no > 0 { format!("{:02}", self.channel_no) } else { "--".into() }, 64.)
                                     .text_color(ink),
@@ -159,7 +159,7 @@ impl TvPage {
                                 .min_w_0()
                                 .gap_0p5()
                                 .child(widgets::display_name(&s.display_name, 16.).text_color(theme::text()))
-                                .child(widgets::fit_text("title", s.title.clone(), 1).text_sm().text_color(theme::text_muted()))
+                                .child(widgets::fit_text("title", s.title.clone(), 1).text_size(px(theme::text::LG)).text_color(theme::text_muted()))
                                 .child(
                                     div()
                                         .flex()
@@ -195,7 +195,7 @@ fn channel_tag(no: u32, big: bool) -> gpui::Div {
         .bg(theme::bg())
         .shadow(theme::popover_shadow())
         .child(div().size(px(if big { 7. } else { 5. })).rounded_full().bg(theme::accent()))
-        .child(widgets::mono(if big { 12. } else { 10. }).text_color(theme::text_dim()).child("ch"))
+        .child(widgets::mono(if big { theme::text::MD } else { theme::text::SM }).text_color(theme::text_dim()).child("ch"))
         .child(widgets::display_text(if no > 0 { format!("{no:02}") } else { "--".into() }, if big { 36. } else { 18. }).text_color(theme::text()))
 }
 
@@ -216,14 +216,14 @@ fn screen_message(title: impl Into<SharedString>, detail: Option<String>) -> gpu
                     .px_4()
                     .py_3()
                     .child(
-                        widgets::mono(14.)
+                        widgets::mono(theme::text::LG)
                             .flex()
                             .gap_2()
                             .text_color(theme::text())
                             .child(div().text_color(theme::accent_ink()).child("›"))
                             .child(SharedString::from(title.to_lowercase())),
                     )
-                    .when_some(detail, |d, t| d.child(widgets::mono(11.).text_color(theme::text_muted()).child(t))),
+                    .when_some(detail, |d, t| d.child(widgets::mono(theme::text::SM).text_color(theme::text_muted()).child(t))),
             ),
     )
 }
