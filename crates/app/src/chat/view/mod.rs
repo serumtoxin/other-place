@@ -21,6 +21,7 @@ use twitch::helix::User;
 
 use super::hub::ChatHub;
 use super::line_element::{LineShared, LineStyle};
+use super::live::{LiveChanged, LiveTracker, login_key};
 use super::message::{self, ChatLine};
 use super::picker::EmotePicker;
 use crate::emote_store::{EmoteRef, EmoteStore, EmoteStoreEvent};
@@ -195,6 +196,14 @@ impl ChatView {
 
         let mut subs = Vec::new();
         subs.push(cx.subscribe(&hub, |this: &mut ChatView, _, ev: &ChatEvent, cx| this.on_chat_event(ev, cx)));
+        let live_tracker = LiveTracker::try_global(cx);
+        if let Some(tracker) = &live_tracker {
+            subs.push(cx.subscribe(tracker, |this: &mut ChatView, _, ev: &LiveChanged, cx| {
+                if ev.logins.iter().any(|login| this.channels.iter().any(|channel| login_key(channel) == *login)) {
+                    cx.notify();
+                }
+            }));
+        }
         subs.push(cx.subscribe_in(&input, window, Self::on_input_event));
         subs.push(cx.subscribe(&store, |this: &mut ChatView, _, ev: &EmoteStoreEvent, cx| {
             let EmoteStoreEvent::Updated(room) = ev;
@@ -217,6 +226,10 @@ impl ChatView {
                         hub.part(c);
                     }
                 });
+            }
+            if let Some(tracker) = LiveTracker::try_global(cx) {
+                let channels = this.channels.clone();
+                tracker.update(cx, |tracker, _| tracker.unwatch(&channels));
             }
         })
         .detach();
@@ -268,6 +281,9 @@ impl ChatView {
         });
         if let Some(room) = room_id {
             view.set_room(room, cx);
+        }
+        if let Some(tracker) = live_tracker {
+            tracker.update(cx, |tracker, cx| tracker.watch(&channels, cx));
         }
         match source {
             ChatSource::Live => {

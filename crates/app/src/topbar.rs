@@ -480,8 +480,7 @@ impl TopBar {
         let right = controls_width(window);
         let width = f32::from(window.viewport_size().width);
         let mark_w = f32::from(crate::app_icon::size(mark_height(chrome), mark_height(chrome)).width);
-        let name_chars = me.as_ref().map(|m| unicode_segmentation::UnicodeSegmentation::graphemes(widgets::shorten_name(&m.login).as_ref(), true).count());
-        let fit = Fit::pick(width, left_pad(chrome), mark_w, right, name_chars, self.watching);
+        let fit = Fit::pick(width, left_pad(chrome), mark_w, right, me.is_some(), self.watching);
         {
             let mut dot = self.dot.borrow_mut();
             dot.slots = [None; DOT_SLOTS];
@@ -775,21 +774,16 @@ impl TopBar {
             .child(match me {
                 Some(me) => {
                     let login = me.login.clone();
+                    let tip = format!("Your channel (@{})", me.login);
                     widgets::mono(12.5)
                         .id("my-profile")
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_2()
                         .cursor_pointer()
-                        .text_color(theme::text_muted())
-                        .hover(|s| s.text_color(theme::text()))
+                        .hover(|s| s.opacity(0.8))
                         .child(widgets::avatar(me.profile_image_url.clone(), px(22.)))
-                        .when(fit.account_name, |d| d.child(widgets::fit_quiet(format!("@{}", widgets::shorten_name(&me.login))).max_w(px(ACCOUNT_NAME_MAX))))
-                        .when(!fit.account_name || matches!(widgets::shorten_name(&me.login), std::borrow::Cow::Owned(_)), |d| {
-                            let tip = format!("Your channel (@{})", me.login);
-                            d.tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
-                        })
+                        .tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone())))
                         .into_any_element()
@@ -820,8 +814,6 @@ pub fn height() -> f32 {
     56.
 }
 
-const ACCOUNT_NAME_MAX: f32 = (1 + widgets::NAME_MAX) as f32 * 7.5;
-
 fn mark_height(chrome: Chrome) -> f32 {
     if chrome == Chrome::Mac { 40. } else { RAIL_MARK_HEIGHT }
 }
@@ -833,7 +825,6 @@ struct Fit {
     wordmark: bool,
     back_label: bool,
     search: Option<f32>,
-    account_name: bool,
     chat_label: bool,
     nav_menu: bool,
 }
@@ -844,11 +835,10 @@ const fn tier(
     wordmark: bool,
     back_label: bool,
     search: Option<f32>,
-    account_name: bool,
     chat_label: bool,
 ) -> Fit {
     let _ = gap;
-    Fit { gap, nav_gap, wordmark, back_label, search, account_name, chat_label, nav_menu: false }
+    Fit { gap, nav_gap, wordmark, back_label, search, chat_label, nav_menu: false }
 }
 
 const NARROW_MENU: Fit = Fit {
@@ -857,29 +847,27 @@ const NARROW_MENU: Fit = Fit {
     wordmark: false,
     back_label: false,
     search: None,
-    account_name: false,
     chat_label: false,
     nav_menu: true,
 };
 
-const FITS: [Fit; 9] = [
-    tier(24., 20., true, true, Some(240.), true, true),
-    tier(24., 20., true, true, Some(170.), true, true),
-    tier(24., 20., false, true, Some(170.), true, true),
-    tier(24., 20., false, false, Some(170.), true, true),
-    tier(24., 20., false, false, None, true, true),
-    tier(16., 14., false, false, None, true, true),
-    tier(16., 14., false, false, None, false, true),
-    tier(12., 8., false, false, None, false, true),
-    tier(8., 6., false, false, None, false, false),
+const FITS: [Fit; 8] = [
+    tier(24., 20., true, true, Some(240.), true),
+    tier(24., 20., true, true, Some(170.), true),
+    tier(24., 20., false, true, Some(170.), true),
+    tier(24., 20., false, false, Some(170.), true),
+    tier(24., 20., false, false, None, true),
+    tier(16., 14., false, false, None, true),
+    tier(12., 8., false, false, None, true),
+    tier(8., 6., false, false, None, false),
 ];
 
 impl Fit {
-    fn pick(width: f32, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> Fit {
+    fn pick(width: f32, left: f32, mark: f32, right: f32, account: bool, watching: bool) -> Fit {
         FITS.into_iter().find(|f| f.width(left, mark, right, account, watching) + 16. <= width).unwrap_or(NARROW_MENU)
     }
 
-    fn width(&self, left: f32, mark: f32, right: f32, account: Option<usize>, watching: bool) -> f32 {
+    fn width(&self, left: f32, mark: f32, right: f32, account: bool, watching: bool) -> f32 {
         const MONO_12_5: f32 = 7.5;
         const MONO_14: f32 = MONO_12_5 * 14. / 12.5;
         let nav = if self.nav_menu {
@@ -894,11 +882,7 @@ impl Fit {
             Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
             Some(self.search.unwrap_or(28.)),
             Some(if self.chat_label { 6. + 6. + 4. * MONO_12_5 } else { 14. }),
-            Some(match account {
-                Some(chars) if self.account_name => 22. + 8. + ((1 + chars) as f32 * MONO_12_5).min(ACCOUNT_NAME_MAX),
-                Some(_) => 22.,
-                None => 9. * MONO_12_5,
-            }),
+            Some(if account { 22. } else { 9. * MONO_12_5 }),
             (right > 0.).then_some(right),
         ];
         let items = widths.iter().flatten();
@@ -1178,14 +1162,14 @@ pub fn window_drag_area(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Di
 mod tests {
     use super::*;
 
-    fn tier_of(width: f32, right: f32, account: Option<usize>, watching: bool) -> usize {
+    fn tier_of(width: f32, right: f32, account: bool, watching: bool) -> usize {
         let fit = Fit::pick(width, 3., 42., right, account, watching);
-        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.account_name == fit.account_name && f.chat_label == fit.chat_label && f.nav_menu == fit.nav_menu).unwrap_or(FITS.len())
+        FITS.iter().position(|f| f.gap == fit.gap && f.nav_gap == fit.nav_gap && f.wordmark == fit.wordmark && f.back_label == fit.back_label && f.search == fit.search && f.chat_label == fit.chat_label && f.nav_menu == fit.nav_menu).unwrap_or(FITS.len())
     }
 
     #[test]
     fn narrower_windows_never_show_more() {
-        for (right, account) in [(0., Some(10)), (0., None), (110., Some(25)), (138., Some(10))] {
+        for (right, account) in [(0., true), (0., false), (110., true), (138., true)] {
             for watching in [false, true] {
                 let mut last = 0;
                 for width in (500..=1700).rev().step_by(10) {
@@ -1233,23 +1217,23 @@ mod tests {
 
     #[test]
     fn narrow_widths_swap_the_page_links_for_a_menu() {
-        for (right, account, watching) in [(0., None, false), (0., Some(10), true), (138., None, false), (104., Some(10), true)] {
+        for (right, account, watching) in [(0., false, false), (0., true, true), (138., false, false), (104., true, true)] {
             let fit = Fit::pick(440., 3.2, 41.56, right, account, watching);
             assert!(fit.nav_menu, "440px with right={right} should use the pages menu");
             let estimate = fit.width(3.2, 41.56, right, account, watching);
             assert!(estimate + 16. <= 440., "pages menu estimate {estimate} should fit 440px");
         }
-        assert!(!Fit::pick(900., 88., 51.94, 0., None, false).nav_menu);
+        assert!(!Fit::pick(900., 88., 51.94, 0., false, false).nav_menu);
     }
 
     #[test]
     fn normal_widths_show_everything_and_half_a_screen_still_fits() {
-        assert_eq!(tier_of(1416., 0., Some(10), false), 0);
+        assert_eq!(tier_of(1416., 0., true, false), 0);
         for watching in [false, true] {
-            let tier = tier_of(700., 0., Some(10), watching);
-            assert!(FITS[tier].width(3., 42., 0., Some(10), watching) <= 700., "tier {tier} is estimated too wide for 700px");
-            let tier = tier_of(700., 110., Some(10), watching);
-            assert!(FITS[tier].width(3., 42., 110., Some(10), watching) <= 700., "tier {tier} is estimated too wide for 700px with buttons");
+            let tier = tier_of(700., 0., true, watching);
+            assert!(FITS[tier].width(3., 42., 0., true, watching) <= 700., "tier {tier} is estimated too wide for 700px");
+            let tier = tier_of(700., 110., true, watching);
+            assert!(FITS[tier].width(3., 42., 110., true, watching) <= 700., "tier {tier} is estimated too wide for 700px with buttons");
         }
     }
 }
