@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, ParentElement, Pixels, SharedString,
+    AnyElement, App, Div, ElementId, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 

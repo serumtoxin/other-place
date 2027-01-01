@@ -288,7 +288,7 @@ impl Sidebar {
                                         .items_center()
                                         .gap(px(6.))
                                         .child(
-                                            widgets::mono(10.5)
+                                            widgets::mono(theme::text::SM)
                                                 .flex_1()
                                                 .min_w_0()
                                                 .line_height(px(13.))
@@ -296,7 +296,7 @@ impl Sidebar {
                                                 .child(widgets::fit_quiet(r.game.to_lowercase())),
                                         )
                                         .child(
-                                            widgets::mono(10.5)
+                                            widgets::mono(theme::text::SM)
                                                 .flex_none()
                                                 .line_height(px(13.))
                                                 .text_color(quiet)
@@ -376,7 +376,7 @@ impl Sidebar {
             )
             .when(!self.squeezed, |d| {
                 d.child(
-                    widgets::mono(10.5)
+                    widgets::mono(theme::text::SM)
                         .id("collapse")
                         .flex()
                         .items_center()
@@ -417,9 +417,9 @@ fn empty_notice(notice: Notice, collapsed: bool, quiet: Hsla) -> Div {
         let title = SharedString::from(notice.title);
         let body = SharedString::from(notice.body);
         div().flex().justify_center().pt(px(14.)).px(px(2.)).child(
-            widgets::mono(9.)
+            widgets::mono(theme::text::SM)
                 .id("sidebar-empty")
-                .line_height(px(12.))
+                .line_height(px(13.))
                 .text_center()
                 .text_color(quiet)
                 .child(label)
@@ -434,7 +434,7 @@ fn empty_notice(notice: Notice, collapsed: bool, quiet: Hsla) -> Div {
             .pt(px(26.))
             .px(px(10.))
             .child(widgets::display_text(notice.title, 12.).text_color(theme::text()).text_center())
-            .child(widgets::mono(10.5).line_height(px(16.)).text_color(quiet).text_center().child(notice.body))
+            .child(widgets::mono(theme::text::SM).line_height(px(16.)).text_color(quiet).text_center().child(notice.body))
     }
 }
 

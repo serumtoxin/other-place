@@ -418,7 +418,8 @@ impl TopBar {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .p_1p5()
+                            .px_2()
+                            .py_1()
                             .rounded(theme::radius_sm())
                             .cursor_pointer()
                             .when(i == self.selected, |d| d.bg(theme::accent_soft()))
@@ -431,8 +432,8 @@ impl TopBar {
                                     .flex_col()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(widgets::fit_name("result-name", r.display_name.clone()).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
-                                    .child(widgets::fit_text("detail", detail, 1).text_xs().text_color(theme::text_muted())),
+                                    .child(widgets::fit_name("result-name", r.display_name.clone()).text_size(px(theme::text::LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                                    .child(widgets::fit_text("detail", detail, 1).text_size(px(theme::text::MD)).text_color(theme::text_muted())),
                             )
                             .when(live, |d| {
                                 d.child(
@@ -440,8 +441,7 @@ impl TopBar {
                                         cx.stop_propagation();
                                         this.close(cx);
                                         nav::navigate(cx, NavRequest::Watch(WatchInfo::live(&watch_login)));
-                                    }))
-                                    .h(px(24.)),
+                                    })),
                                 )
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -462,7 +462,7 @@ impl TopBar {
                     .items_start()
                     .gap_2()
                     .p_1p5()
-                    .child(div().text_xs().text_color(theme::text_dim()).child(text));
+                    .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(text));
                 if search::can_retry(self.search_state) {
                     notice = notice.child(widgets::button("search-retry", "try again", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
                         let q = this.search.read(cx).text().trim().to_string();
@@ -537,7 +537,7 @@ impl TopBar {
             .h_full()
             .items_center()
             .child(
-                widgets::mono(12.5)
+                widgets::mono(theme::text::MD)
                     .id("nav-pages")
                     .flex()
                     .flex_none()
@@ -549,7 +549,7 @@ impl TopBar {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child("pages")
                     .when(self.watching, |d| d.relative().map(dip).child(frog::mark(frog::Mark::Link)))
-                    .child(widgets::icon("chevron-down").size(px(10.)).text_color(if self.menu_open { theme::text() } else { theme::text_muted() }))
+                    .child(widgets::icon("chevron-down").size_3().text_color(if self.menu_open { theme::text() } else { theme::text_muted() }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !crate::clicks::just_dismissed("topbar-pages") {
                             this.menu_open = !this.menu_open;
@@ -574,7 +574,7 @@ impl TopBar {
     ) -> gpui::AnyElement {
         let link = |id: &'static str, label: &'static str, slot: usize, active: bool, req: NavRequest| {
             let measure = self.dot.clone();
-            widgets::mono(12.5)
+            widgets::mono(theme::text::MD)
                 .id(id)
                 .flex()
                 .flex_none()
@@ -671,7 +671,7 @@ impl TopBar {
                     })
                     .when(fit.wordmark, |d| {
                         d.child(
-                            widgets::mono(14.)
+                            widgets::mono(theme::text::LG)
                                 .flex()
                                 .text_color(theme::text())
                                 .child("other")
@@ -703,7 +703,7 @@ impl TopBar {
                         .into_any_element()
                 })
                 .child(
-                    widgets::mono(12.5)
+                    widgets::mono(theme::text::MD)
                         .id("back")
                         .flex_none()
                         .cursor_pointer()
@@ -717,36 +717,31 @@ impl TopBar {
                 .child(div().flex_1())
             })
             .child(match fit.search {
-                None if !searching => div()
-                    .id("search-open")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(widgets::icon("search").size(px(15.)).text_color(theme::text_muted()))
-                    .tooltip(|_, cx| Tooltip::view("Search channels", cx))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                None if !searching => widgets::icon_button_tinted(
+                    "search-open",
+                    "search",
+                    theme::text_muted(),
+                    cx.listener(|this, _, window, cx| {
                         this.search_open = true;
                         let fh = this.search.focus_handle(cx);
                         window.focus(&fh, cx);
                         cx.notify();
-                    }))
-                    .into_any_element(),
+                    }),
+                )
+                .tooltip(|_, cx| Tooltip::view("Search channels", cx))
+                .into_any_element(),
                 _ => div()
                     .relative()
                     .when(searching, |d| d.flex_1().min_w_0())
                     .child(
-                        widgets::mono(12.5)
+                        widgets::mono(theme::text::MD)
                             .id("search-box")
                             .flex()
                             .items_center()
                             .gap_2()
                             .when_some(fit.search, |d, w| d.w(px(w)))
                             .when(searching, |d| d.w_full())
-                            .h(px(26.))
+                            .h(px(theme::spacing::CONTROL_H))
                             .text_color(theme::text())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(div().text_color(if focused { theme::accent_ink() } else { theme::text_dim() }).child("/"))
@@ -756,7 +751,7 @@ impl TopBar {
                     .into_any_element(),
             })
             .child(
-                widgets::mono(12.5)
+                widgets::mono(theme::text::MD)
                     .id("toggle-chat-panel")
                     .flex()
                     .flex_none()
@@ -775,7 +770,7 @@ impl TopBar {
                 Some(me) => {
                     let login = me.login.clone();
                     let tip = format!("Your channel (@{})", me.login);
-                    widgets::mono(12.5)
+                    widgets::mono(theme::text::MD)
                         .id("my-profile")
                         .flex()
                         .flex_none()
@@ -788,7 +783,7 @@ impl TopBar {
                         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone())))
                         .into_any_element()
                 }
-                None => widgets::mono(12.5)
+                None => widgets::mono(theme::text::MD)
                     .id("signin")
                     .flex_none()
                     .cursor_pointer()
@@ -868,21 +863,21 @@ impl Fit {
     }
 
     fn width(&self, left: f32, mark: f32, right: f32, account: bool, watching: bool) -> f32 {
-        const MONO_12_5: f32 = 7.5;
-        const MONO_14: f32 = MONO_12_5 * 14. / 12.5;
+        const MONO_MD: f32 = 7.2;
+        const MONO_LG: f32 = MONO_MD * 14. / 12.;
         let nav = if self.nav_menu {
-            5. * MONO_12_5 + 4. + 10.
+            5. * MONO_MD + 4. + 12.
         } else {
-            32. * MONO_12_5 + 4. * self.nav_gap + if watching { 8. * MONO_12_5 + self.nav_gap } else { 0. }
+            32. * MONO_MD + 4. * self.nav_gap + if watching { 8. * MONO_MD + self.nav_gap } else { 0. }
         };
         let mark_w = if self.chat_label { mark } else { f32::from(crate::app_icon::size(28., 28.).width) };
         let widths = [
-            Some(mark_w + if self.wordmark { 8. + 11. * MONO_14 } else { 0. }),
+            Some(mark_w + if self.wordmark { 8. + 11. * MONO_LG } else { 0. }),
             Some(nav),
-            Some(if self.back_label { 6. * MONO_12_5 } else { MONO_12_5 }),
-            Some(self.search.unwrap_or(28.)),
-            Some(if self.chat_label { 6. + 6. + 4. * MONO_12_5 } else { 14. }),
-            Some(if account { 22. } else { 9. * MONO_12_5 }),
+            Some(if self.back_label { 6. * MONO_MD } else { MONO_MD }),
+            Some(self.search.unwrap_or(30.)),
+            Some(if self.chat_label { 6. + 6. + 4. * MONO_MD } else { 14. }),
+            Some(if account { 22. } else { 9. * MONO_MD }),
             (right > 0.).then_some(right),
         ];
         let items = widths.iter().flatten();

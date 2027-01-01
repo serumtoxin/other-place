@@ -17,7 +17,7 @@ pub use controls::{
 };
 pub use popover::{Popover, menu_item, menu_row, popover_surface};
 pub use primitives::{
-    avatar, badge, chip, display_text, empty_state, empty_state_with, figure, following_badge,
+    avatar, chip, display_text, empty_state, empty_state_with, figure, following_badge,
     framed_img, icon, img_id, label_text, lcd, link_chip, live_avatar, live_badge, media_label,
     mono, page_title, panel, pill, portrait, section_title, verified,
 };
