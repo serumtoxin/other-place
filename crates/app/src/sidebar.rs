@@ -199,7 +199,6 @@ impl Sidebar {
                 cx,
             )
         });
-        let count_label = widgets::mono(10.5).text_color(quiet).child(format!("{count:02}"));
         let list = div()
             .id("live-list")
             .size_full()
@@ -208,7 +207,7 @@ impl Sidebar {
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .flex()
             .flex_col()
-            .pt(px(2.))
+            .pt(px(if collapsed { 8. } else { 2. }))
             .when(has_rows, |d| d.pb(px(24.)))
             .when_some(notice, |d, notice| d.child(empty_notice(notice, collapsed, quiet)))
             .children(rows.into_iter().enumerate().map(|(i, r)| {
@@ -351,23 +350,21 @@ impl Sidebar {
             .flex_col()
             .size_full()
             .bg(theme::bg())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(44.))
-                    .px(px(12.))
-                    .when(collapsed, |d| d.justify_center().px_0())
-                    .when(!collapsed, |d| {
-                        d.child(
+            .when(!collapsed, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(44.))
+                        .px(px(12.))
+                        .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .child(widgets::display_text(title, 14.).text_color(theme::text())),
-                        )
-                    })
-                    .child(count_label),
-            )
+                        ),
+                )
+            })
             .child(
                 div()
                     .relative()
