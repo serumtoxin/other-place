@@ -23,18 +23,18 @@ impl SettingsPage {
                 .map(|(i, (login, c))| {
                     let (l1, l2, l3) = (login.clone(), login.clone(), login.clone());
                     let switch = |label: &'static str, t: gpui::Stateful<gpui::Div>| {
-                        div().flex().items_center().gap_2().child(div().text_xs().text_color(theme::text_muted()).child(label)).child(t)
+                        div().flex().items_center().gap_2().child(div().text_size(px(theme::text::MD)).text_color(theme::text_muted()).child(label)).child(t)
                     };
                     let name = widgets::fit_name("notify-name", if c.name.is_empty() { login.clone() } else { c.name.clone() })
                         .flex_1()
                         .min_w_0()
-                        .text_sm()
+                        .text_size(px(theme::text::LG))
                         .text_color(theme::text());
                     let controls = div()
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_5()
+                        .gap_4()
                         .child(switch(
                             "Live",
                             toggle(
@@ -70,7 +70,7 @@ impl SettingsPage {
                                 })
                             }
                         }));
-                    let line = div().flex().gap_5();
+                    let line = div().flex().gap_4();
                     r.block(if r.stacked { line.flex_col().gap_2() } else { line.items_center() }.child(name).child(controls))
                 })
                 .collect()
@@ -165,12 +165,13 @@ impl SettingsPage {
                                     .flex_none()
                                     .flex()
                                     .items_center()
-                                    .gap_1p5()
+                                    .gap_1()
+                                    .h(px(theme::spacing::CONTROL_SM_H))
                                     .px_2()
-                                    .py_0p5()
                                     .rounded_full()
                                     .bg(theme::hover())
-                                    .text_sm()
+                                    .font_family(theme::mono_font())
+                                    .text_size(px(theme::text::SM))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::text())
                                     .when_some(m.tag, |d, t| {
@@ -179,9 +180,9 @@ impl SettingsPage {
                                     .child(m.display_name.clone()),
                             )
                             .when_some(m.tag, |d, t| {
-                                d.child(div().flex_none().text_xs().text_color(theme::ink(theme::tag_color(t))).child(t.label()))
+                                d.child(div().flex_none().text_size(px(theme::text::MD)).text_color(theme::ink(theme::tag_color(t))).child(t.label()))
                             })
-                            .child(widgets::fit_text("note", m.note.clone(), 1).flex_1().min_w_0().text_sm().text_color(theme::text_muted()))
+                            .child(widgets::fit_text("note", m.note.clone(), 1).flex_1().min_w_0().text_size(px(theme::text::MD)).text_color(theme::text_muted()))
                             .child(widgets::icon_button(("remove-mark", i), "trash", move |_, _, cx| {
                                 let key = key.clone();
                                 app.update(cx, |s, cx| s.remove_mark(&key, cx))
