@@ -15,24 +15,24 @@ use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput, text_field};
 use crate::widgets::{Tooltip, icon, icon_button, icon_button_sm, icon_button_sm_tinted, mono};
 
-const RECONNECT_BLINK: Duration = Duration::from_millis(500);
+const DISCONNECT_BLINK: Duration = Duration::from_millis(500);
 
 impl ChatView {
-    pub(super) fn start_reconnect_blink(&mut self, cx: &mut Context<Self>) {
-        if self.reconnect_blink.is_some() {
+    fn spawn_disconnect_blink(&mut self, cx: &mut Context<Self>) {
+        if self.disconnect_blink.is_some() {
             return;
         }
-        self.reconnect_bright = true;
-        self.reconnect_blink = Some(cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| loop {
-            cx.background_executor().timer(RECONNECT_BLINK).await;
+        self.disconnect_bright = true;
+        self.disconnect_blink = Some(cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| loop {
+            cx.background_executor().timer(DISCONNECT_BLINK).await;
             let alive = this.update(cx, |this, cx| {
                 if cx.reduce_motion() {
-                    if !this.reconnect_bright {
-                        this.reconnect_bright = true;
+                    if !this.disconnect_bright {
+                        this.disconnect_bright = true;
                         cx.notify();
                     }
                 } else {
-                    this.reconnect_bright = !this.reconnect_bright;
+                    this.disconnect_bright = !this.disconnect_bright;
                     cx.notify();
                 }
             });
@@ -42,9 +42,31 @@ impl ChatView {
         }));
     }
 
-    pub(super) fn stop_reconnect_blink(&mut self) {
-        self.reconnect_blink = None;
-        self.reconnect_bright = true;
+    pub(super) fn start_disconnect_blink(&mut self, cx: &mut Context<Self>) {
+        self.disconnect_grace = None;
+        self.spawn_disconnect_blink(cx);
+    }
+
+    pub(super) fn wait_out_connect_grace(&mut self, left: Duration, cx: &mut Context<Self>) {
+        if self.disconnect_blink.is_some() || self.disconnect_grace.is_some() {
+            return;
+        }
+        self.disconnect_grace = Some(cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(left).await;
+            this.update(cx, |this, cx| {
+                if this.replay.is_none() && !ChatHub::global(cx).read(cx).connected && this.disconnect_blink.is_none() {
+                    this.spawn_disconnect_blink(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn stop_disconnect_blink(&mut self) {
+        self.disconnect_blink = None;
+        self.disconnect_grace = None;
+        self.disconnect_bright = true;
     }
 
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -136,18 +158,16 @@ impl ChatView {
         }
 
         let connected = ChatHub::global(cx).read(cx).connected;
-        let blinking = !connected && !cx.reduce_motion();
-        let bright = blinking && self.reconnect_bright;
-        let reconnect_color = if blinking {
-            if bright { theme::reconnect_bright() } else { theme::reconnect_dim() }
-        } else {
-            theme::danger()
-        };
+        let alarm = self.replay.is_none() && !connected && self.disconnect_blink.is_some();
+        let reduce = cx.reduce_motion();
+        let bright = alarm && !reduce && self.disconnect_bright;
         let tracker = LiveTracker::global(cx);
         let (live_state, live_tip) = {
             let tracker = tracker.read(cx);
             (tracker.state(&self.channel), tracker.describe(&self.channels))
         };
+        let dot_tip = if alarm { "Not connected — click to reconnect now".to_string() } else { live_tip };
+        let dot_hit = theme::spacing::CONTROL_SM_H;
         div()
             .flex()
             .items_center()
@@ -163,22 +183,42 @@ impl ChatView {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(8.))
+                    .size(px(dot_hit))
+                    .ml(px(-(dot_hit - 8.) / 2.))
+                    .mr(px(-(dot_hit - 8.) / 2.))
                     .rounded_full()
-                    .when(live_state == LiveState::Live, |d| {
-                        d.bg(theme::live()).shadow(vec![gpui::BoxShadow {
-                            color: theme::live().opacity(0.7),
-                            offset: gpui::point(px(0.), px(0.)),
-                            blur_radius: px(6.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
+                    .when(alarm, |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.bg(theme::hover()))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(|_, _, cx| ChatHub::global(cx).read(cx).reconnect())
                     })
-                    .when(live_state == LiveState::Offline, |d| d.border(px(1.5)).border_color(theme::text_dim()))
-                    .when(live_state == LiveState::Unknown, |d| {
-                        d.child(div().size(px(5.)).rounded_full().bg(theme::text_dim().opacity(0.5)))
-                    })
-                    .tooltip(move |_, cx| Tooltip::view(live_tip.clone(), cx)),
+                    .tooltip(move |_, cx| Tooltip::view(dot_tip.clone(), cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(8.))
+                            .rounded_full()
+                            .when(alarm && reduce, |d| d.bg(theme::alarm_bright()))
+                            .when(bright, |d| d.bg(theme::alarm_bright()).shadow(theme::alarm_glow()))
+                            .when(alarm && !reduce && !bright, |d| d.bg(theme::alarm_dim()))
+                            .when(!alarm && live_state == LiveState::Live, |d| {
+                                d.bg(theme::live()).shadow(vec![gpui::BoxShadow {
+                                    color: theme::live().opacity(0.7),
+                                    offset: gpui::point(px(0.), px(0.)),
+                                    blur_radius: px(6.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                            })
+                            .when(!alarm && live_state == LiveState::Offline, |d| d.border(px(1.5)).border_color(theme::text_dim()))
+                            .when(!alarm && live_state == LiveState::Unknown, |d| {
+                                d.child(div().size(px(5.)).rounded_full().bg(theme::text_dim().opacity(0.5)))
+                            }),
+                    ),
             )
             .child(
                 mono(11.)
@@ -188,18 +228,6 @@ impl ChatView {
                     .child(if self.replay.is_some() { "replay ·" } else { "chat ·" })
                     .child(div().text_color(theme::text()).child(format!("#{}", self.channel))),
             )
-            .when(!connected, |d| {
-                d.child(
-                    icon_button_sm_tinted(
-                        "chat-reconnect",
-                        "refresh",
-                        reconnect_color,
-                        |_, _, cx| ChatHub::global(cx).read(cx).reconnect(),
-                    )
-                    .when(bright, |b| b.shadow(theme::reconnect_glow()))
-                    .tooltip(|_, cx| Tooltip::view("Not connected — click to reconnect now", cx)),
-                )
-            })
             .child(div().flex_1())
             .children(room_flags.into_iter().enumerate().map(|(i, (icon_name, label, desc))| {
                 div()
