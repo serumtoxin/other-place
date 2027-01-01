@@ -603,9 +603,6 @@ impl ChatDock {
         // whole bar's content inside the grips. None of this exists on macOS,
         // Windows or a server-decorated window, so the padding stays 4px there.
         let grip = crate::topbar::grip_room(window);
-        let vp = window.viewport_size();
-        let vertical = self.app_state.read(cx).settings.layout.is_vertical(f32::from(vp.width), f32::from(vp.height));
-        let overlay = theme::is_chat_overlay();
 
         div()
             .id("chat-tab-bar")
@@ -617,21 +614,6 @@ impl ChatDock {
             .when(grip > 0., |d| d.pr(px(grip)))
             .bg(theme::chat_surface())
             .child(div().id("chat-tabs-scroll").flex().flex_1().min_w_0().gap_1().overflow_x_scroll().children(tabs))
-            .when(!overlay, |d| {
-                d.child(
-                    icon_button(
-                        "toggle-chat-layout",
-                        if vertical { "layout" } else { "layout-bottom" },
-                        |_, _, cx| nav::navigate(cx, NavRequest::ToggleVertical),
-                    )
-                    .tooltip(move |_, cx| {
-                        widgets::Tooltip::view(
-                            if vertical { "Move chat to the side (V)" } else { "Move chat below — vertical layout (V)" },
-                            cx,
-                        )
-                    }),
-                )
-            })
             .child(
                 icon_button("add-chat-tab", "plus", cx.listener(|this, _, window, cx| this.toggle_add(window, cx)))
                     .tooltip(|_, cx| widgets::Tooltip::view("New chat tab", cx)),
