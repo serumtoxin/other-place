@@ -202,7 +202,8 @@ pub fn result_rows(
                 .flex()
                 .items_center()
                 .gap_2()
-                .p_1p5()
+                .px_2()
+                .py_1()
                 .rounded(theme::radius_sm())
                 .cursor_pointer()
                 .when(selected == Some(i), |d| d.bg(theme::accent_soft()))
@@ -217,13 +218,13 @@ pub fn result_rows(
                         .min_w_0()
                         .child(
                             widgets::fit_name("search-result-name", result.display_name.clone())
-                                .text_sm()
+                                .text_size(px(theme::text::LG))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text()),
                         )
                         .child(
                             widgets::fit_text("search-result-detail", detail, 1)
-                                .text_xs()
+                                .text_size(px(theme::text::MD))
                                 .text_color(theme::text_muted()),
                         ),
                 )

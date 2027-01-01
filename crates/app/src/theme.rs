@@ -382,15 +382,34 @@ pub mod breakpoint {
     pub const WIDE: f32 = 760.;
 }
 
+/// Shared UI text sizes (logical pixels). Bigger serif headings and numeric
+/// displays sit on their own scale.
+pub mod text {
+    pub const SM: f32 = 11.;
+    pub const MD: f32 = 12.;
+    pub const LG: f32 = 14.;
+}
+
 /// Shared layout and chrome spacing constants (logical pixels).
 pub mod spacing {
     pub const CHAT_HEADER_H: f32 = 38.;
+    pub const BAR_H: f32 = 38.;
     pub const CONTROL_H: f32 = 30.;
     pub const CONTROL_SM_H: f32 = 22.;
+    pub const GAP_XS: f32 = 4.;
+    pub const GAP_SM: f32 = 8.;
+    pub const GAP_MD: f32 = 12.;
+    pub const GAP_LG: f32 = 16.;
     pub const POPOVER_MARGIN: f32 = 8.;
     pub const POPOVER_OFFSET: f32 = 6.;
     pub const POPOVER_PAD: f32 = 12.;
     pub const POPOVER_MENU_PAD: f32 = 4.;
+}
+
+/// Shared icon sizes (logical pixels).
+pub mod icon_size {
+    pub const SM: f32 = 14.;
+    pub const MD: f32 = 16.;
 }
 
 /// Standard drop shadow for floating popovers and menus.

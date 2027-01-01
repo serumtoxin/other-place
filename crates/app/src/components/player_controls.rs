@@ -9,6 +9,29 @@ use player::{AdStatus, PlaybackState, Status};
 use crate::theme;
 use crate::widgets::{self, Select, Slider, Tooltip, icon};
 
+/// The player bar keeps its compact 17px status pill; shared chips and badges
+/// are 22px pills. Pinned here so a shared widget change never alters the bar.
+fn bar_badge(lead: Option<gpui::AnyElement>, text: impl Into<SharedString>, color: impl Into<Hsla>) -> Div {
+    let color: Hsla = color.into();
+    let tint = if color.s < 0.15 { theme::text_muted() } else { theme::readable_on(color, theme::bg(), 5.4) };
+    widgets::mono(10.)
+        .flex()
+        .flex_none()
+        .items_center()
+        .when(lead.is_some(), |d| d.gap(px(4.)))
+        .px(px(7.))
+        .h(px(17.))
+        .rounded_full()
+        .bg(tint.opacity(if theme::is_light() { 0.12 } else { 0.18 }))
+        .text_color(tint)
+        .children(lead)
+        .child(SharedString::from(text.into().to_lowercase()))
+}
+
+fn bar_live_badge() -> Div {
+    bar_badge(Some(div().size(px(5.)).rounded_full().bg(theme::live()).into_any_element()), "live", theme::live())
+}
+
 /// Formats raw quality variant names into `(value, display_label)` options for `Select`.
 pub fn quality_options(names: &[String]) -> Vec<(SharedString, SharedString)> {
     names.iter().map(|q| (SharedString::from(q.clone()), SharedString::from(q.replace('_', " ")))).collect()
@@ -53,7 +76,7 @@ pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
         return None;
     }
     if !detailed {
-        return Some(widgets::pill("Ad blocked", theme::marker()));
+        return Some(bar_badge(None, "Ad blocked", theme::marker()));
     }
     let label = if ads.all_backups_ad_laden {
         "Blocking ad (all backups have ads, waiting…)".to_string()
@@ -88,7 +111,7 @@ pub fn live_status(status: &Status, compact: bool) -> Div {
             .flex()
             .items_center()
             .gap_1()
-            .child(widgets::live_badge())
+            .child(bar_live_badge())
             .when_some(status.latency, |d, l| {
                 d.child(div().text_xs().text_color(theme::text_muted()).child(format!("{l:.1}s delay")))
             });
@@ -106,7 +129,7 @@ pub fn live_status(status: &Status, compact: bool) -> Div {
         .flex_1()
         .items_center()
         .gap_3()
-        .child(widgets::live_badge())
+        .child(bar_live_badge())
         .child(widgets::mono(12.).flex_none().font_weight(FontWeight::BOLD).text_color(theme::text()).child(text))
         .children(ad_blocked_badge(&status.ads, false))
         .child(div().flex_1())
@@ -140,7 +163,7 @@ pub fn vod_muted_badge(status: &Status, detailed: bool) -> Option<Stateful<Div>>
     if !detailed {
         let tint = theme::readable_on(theme::danger(), theme::bg(), 4.5);
         return Some(
-            widgets::badge(
+            bar_badge(
                 Some(icon("volume-x").size(px(10.)).text_color(tint).into_any_element()),
                 "muted",
                 theme::danger(),

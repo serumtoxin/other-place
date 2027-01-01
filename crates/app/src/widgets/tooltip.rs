@@ -42,10 +42,10 @@ impl Render for Tooltip {
                 div()
                     .flex()
                     .flex_col()
-                    .px_2p5()
-                    .py_1p5()
+                    .px_3()
+                    .py_2()
                     .font_family(theme::mono_font())
-                    .text_size(px(11.))
+                    .text_size(px(theme::text::SM))
                     .text_color(theme::text())
                     .child(text::wrapped(self.text.clone(), px(TOOLTIP_TEXT_W)))
                     .when_some(self.subtitle.clone(), |d, s| {
@@ -96,7 +96,7 @@ pub fn tooltip_card(image: Option<String>, title: String, subtitle: String, heig
             let id = img_id("tooltip-image", &url);
             d.child(crate::images::img(url).id(id).h(height))
         })
-        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(theme::text()).text_center().child(text::wrapped(title, px(CARD_TEXT_W))))
-        .child(div().text_xs().text_color(theme::text_muted()).text_center().child(text::wrapped(subtitle, px(CARD_TEXT_W))))
+        .child(div().font_family(theme::mono_font()).text_size(px(theme::text::LG)).font_weight(FontWeight::BOLD).text_color(theme::text()).text_center().child(text::wrapped(title, px(CARD_TEXT_W))))
+        .child(div().font_family(theme::mono_font()).text_size(px(theme::text::MD)).text_color(theme::text_muted()).text_center().child(text::wrapped(subtitle, px(CARD_TEXT_W))))
         .into_any_element()
 }

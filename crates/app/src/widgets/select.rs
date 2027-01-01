@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::theme;
 
-use super::{icon, popover_surface};
+use super::{icon, menu_row, popover_surface};
 
 #[derive(IntoElement)]
 pub struct Select {
@@ -108,7 +108,8 @@ impl RenderOnce for Select {
                     .when(!compact, |d| {
                         d.bg(if is_open { theme::marker() } else { theme::well() })
                             .when(!is_open, |d| d.hover(|s| s.bg(theme::hover())))
-                            .text_sm()
+                            .font_family(theme::mono_font())
+                            .text_size(px(theme::text::MD))
                     })
                     .when(compact, |d| {
                         d.gap_1()
@@ -178,17 +179,17 @@ impl RenderOnce for Select {
                         let on_change = on_change.clone();
                         let open = open_close.clone();
                         let is_sel = value == selected;
-                        div()
-                            .id(("opt", i))
-                            .px_2()
-                            .py_1()
-                            .rounded(theme::radius_sm())
-                            .when(!compact, |d| d.text_sm())
-                            .when(compact, |d| d.text_size(px(11.)).whitespace_nowrap())
-                            .text_color(if is_sel { theme::on_accent() } else { theme::text() })
-                            .when(is_sel, |d| d.bg(theme::accent()))
-                            .cursor_pointer()
-                            .when(!is_sel, |d| d.hover(|s| s.bg(theme::hover())))
+                        menu_row(("opt", i))
+                            .when(compact, |d| d.text_size(px(theme::text::SM)).whitespace_nowrap())
+                            .text_color(if compact {
+                                if is_sel { theme::accent_ink() } else { theme::text() }
+                            } else if is_sel {
+                                theme::on_accent()
+                            } else {
+                                theme::text()
+                            })
+                            .when(is_sel && !compact, |d| d.bg(theme::accent()))
+                            .when(is_sel && compact, |d| d.bg(theme::accent_soft()).font_weight(FontWeight::BOLD))
                             .when(fonts && !value.is_empty(), |d| d.font_family(value.clone()))
                             .child(if compact { SharedString::from(label.to_lowercase()) } else { label })
                             .on_click(move |_, window, cx| {

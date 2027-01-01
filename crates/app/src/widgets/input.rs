@@ -772,12 +772,32 @@ pub fn text_field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui:
     div()
         .flex()
         .items_center()
-        .h(px(32.))
+        .h(px(theme::spacing::CONTROL_H))
         .px_3()
         .rounded_full()
         .bg(theme::well())
         .when(focused, |d| d.shadow(theme::focus_ring()))
-        .text_sm()
+        .font_family(theme::mono_font())
+        .text_size(px(theme::text::MD))
         .text_color(theme::text())
+        .child(input.clone())
+}
+
+/// Text field with a leading search icon, for pickers and filters.
+pub fn search_field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui::Div {
+    let focused = input.read(cx).is_focused(window);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(theme::spacing::CONTROL_H))
+        .px_3()
+        .rounded_full()
+        .bg(theme::well())
+        .when(focused, |d| d.shadow(theme::focus_ring()))
+        .font_family(theme::mono_font())
+        .text_size(px(theme::text::MD))
+        .text_color(theme::text())
+        .child(super::icon("search").size_3p5().text_color(theme::text_muted()))
         .child(input.clone())
 }

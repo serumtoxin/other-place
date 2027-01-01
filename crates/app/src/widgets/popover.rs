@@ -154,6 +154,24 @@ impl RenderOnce for Popover {
     }
 }
 
+/// Shared row geometry for every menu, dropdown option and suggestion list.
+pub fn menu_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h(px(theme::spacing::CONTROL_H))
+        .px_2()
+        .rounded(theme::radius_sm())
+        .cursor_pointer()
+        .font_family(theme::mono_font())
+        .text_size(px(theme::text::MD))
+        .text_color(theme::text())
+        .hover(|s| s.bg(theme::accent_soft()))
+}
+
 /// Standardized row item for context menus and dropdown action lists.
 pub fn menu_item(
     id: impl Into<ElementId>,
@@ -163,16 +181,7 @@ pub fn menu_item(
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let hovered = crate::hover::is(&id);
-    crate::hover::track(div().id(id.clone()), id)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_1p5()
-        .text_sm()
-        .text_color(theme::text())
-        .cursor_pointer()
-        .rounded(theme::radius_sm())
+    crate::hover::track(menu_row(id.clone()), id)
         .when(hovered, |d| d.bg(theme::accent_soft()).text_color(theme::text()))
         .child(icon(icon_name).size_3p5().text_color(if hovered { theme::accent_ink() } else { theme::text_muted() }))
         .child(label.into())
