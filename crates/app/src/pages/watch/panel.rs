@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, AnyView, Context, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    AnyElement, AnyView, Context, Focusable, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     ParentElement, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::*,
     px,
 };
@@ -126,6 +126,16 @@ impl WatchPage {
 
     pub fn in_pip(&self) -> bool {
         self.pip.is_some()
+    }
+
+    pub fn focus_active_player(&self, window: &mut Window, cx: &mut gpui::App) {
+        let player = &self.slots[self.active.min(self.slots.len().saturating_sub(1))].player;
+        let focus = player.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    pub fn pip_player_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        self.pip.as_ref().map(|(_, player)| player.read(cx).focus_handle(cx))
     }
 
     pub(super) fn toggle_pip(&mut self, window: &mut Window, cx: &mut Context<Self>) {

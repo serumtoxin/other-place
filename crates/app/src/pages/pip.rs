@@ -1,5 +1,5 @@
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
     WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
@@ -72,8 +72,16 @@ pub fn open(
     })
 }
 
+fn takes_keyboard_focus(window_active: bool, already_focused: bool) -> bool {
+    window_active && !already_focused
+}
+
 impl Render for PipView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if takes_keyboard_focus(window.is_window_active(), window.focused(cx).is_some()) {
+            let focus = self.player.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         let owner = self.owner.clone();
         let return_focus = self.return_focus.clone();
         let return_focused = return_focus.is_focused(window);
@@ -117,5 +125,18 @@ impl Render for PipView {
                         .tooltip(|_, cx| Tooltip::view("Back to Other Place", cx)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::takes_keyboard_focus;
+
+    #[test]
+    fn pip_takes_the_keyboard_only_while_active_and_unfocused() {
+        assert!(takes_keyboard_focus(true, false));
+        assert!(!takes_keyboard_focus(false, false));
+        assert!(!takes_keyboard_focus(false, true));
+        assert!(!takes_keyboard_focus(true, true));
     }
 }

@@ -20,7 +20,7 @@ use crate::theme;
 use crate::topbar::TopBar;
 use crate::userdata::HistoryKind;
 
-actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical, FocusNextStop, FocusPrevStop]);
+actions!(other_place, [GoBack, Quit, NextChatTab, PrevChatTab, SearchChat, CloseSettings, OpenSettings, TogglePalette, ToggleVertical, FocusNextStop, FocusPrevStop, RestorePip]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -35,6 +35,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         crate::key_binding("secondary-,", crate::root::OpenSettings, None, cx),
         crate::key_binding("secondary-k", TogglePalette, None, cx),
         KeyBinding::new("v", ToggleVertical, Some("Root && !TextInput")),
+        KeyBinding::new("p", RestorePip, Some("Root && !TextInput")),
         KeyBinding::new("tab", FocusNextStop, Some("Root && !TextInput")),
         KeyBinding::new("shift-tab", FocusPrevStop, Some("Root && !TextInput")),
     ]);
@@ -137,11 +138,21 @@ impl Root {
         let watch = cx.new(|cx| WatchPage::new(window, cx));
         cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()).detach();
         let tv = cx.new(crate::pages::tv::TvPage::new);
-        cx.subscribe(&tv, |_, _, _: &crate::pages::tv::TvEvent, cx| cx.notify()).detach();
+        cx.subscribe_in(&tv, window, |this: &mut Root, _, ev: &crate::pages::tv::TvEvent, window, cx| {
+            if matches!(ev, crate::pages::tv::TvEvent::ReturnedFromPip) {
+                this.restore_player_focus(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(&watch, window, |this: &mut Root, _, ev: &WatchEvent, window, cx| {
             match ev {
                 WatchEvent::PipClosed if this.route != Route::Watch => this.watch.update(cx, |w, cx| w.stop(window, cx)),
-                WatchEvent::ReturnFromPip => this.set_route(Route::Watch, true, window, cx),
+                WatchEvent::PipClosed => this.restore_player_focus(window, cx),
+                WatchEvent::ReturnFromPip => {
+                    this.set_route(Route::Watch, true, window, cx);
+                    this.restore_player_focus(window, cx);
+                }
                 WatchEvent::TabsChanged => this.sync_watching(cx),
                 WatchEvent::Closed => {
                     this.go_back(&GoBack, window, cx);
@@ -313,6 +324,29 @@ impl Root {
     fn watch_floats(&self, cx: &App) -> bool {
         let w = self.watch.read(cx);
         w.fullscreen || w.theater || w.in_pip()
+    }
+
+    fn hidden_pip_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        match self.route {
+            Route::Watch => self.watch.read(cx).pip_player_focus(cx),
+            Route::Tv => self.tv.read(cx).pip_player_focus(cx),
+            _ => None,
+        }
+    }
+
+    fn restore_player_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some_and(|focused| focused != self.focus) {
+            return;
+        }
+        match self.route {
+            Route::Watch if !self.watch.read(cx).in_pip() => {
+                self.watch.update(cx, |w, cx| w.focus_active_player(window, cx));
+            }
+            Route::Tv if !self.tv.read(cx).in_pip() => {
+                self.tv.update(cx, |t, cx| t.focus_player(window, cx));
+            }
+            _ => {}
+        }
     }
 
     fn escape_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -596,7 +630,10 @@ impl Render for Root {
                 .child(content.cached(StyleRefinement::default().size_full()))
                 .into_any_element()
         };
-        if window.focused(cx).is_none() {
+        if window
+            .focused(cx)
+            .is_none_or(|focused| self.hidden_pip_focus(cx).is_some_and(|hidden| focused == hidden))
+        {
             window.focus(&self.focus, cx);
         }
         let vp = window.viewport_size();
@@ -838,6 +875,14 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &ToggleVertical, window, cx| {
                 this.toggle_vertical(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &RestorePip, window, cx| {
+                match this.route {
+                    Route::Watch => this.watch.update(cx, |w, cx| w.exit_pip(cx)),
+                    Route::Tv => this.tv.update(cx, |t, cx| t.exit_pip(cx)),
+                    _ => {}
+                }
+                this.restore_player_focus(window, cx);
+            }))
             .on_action(cx.listener(|_, _: &SearchChat, window, cx| {
                 crate::chat::dock::ChatDock::global(cx).update(cx, |d, cx| d.search(window, cx));
             }))
@@ -933,6 +978,41 @@ impl Render for Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_p_restores_pip_while_player_focus_keeps_toggling() {
+        use crate::player_view::TogglePip;
+        use gpui::{KeyBinding, KeyContext, Keymap, Keystroke};
+
+        let keymap = Keymap::new(vec![
+            KeyBinding::new("p", TogglePip, Some("Player && !TextInput")),
+            KeyBinding::new("p", RestorePip, Some("Root && !TextInput")),
+        ]);
+        let p = [Keystroke::parse("p").unwrap()];
+        let matched = |names: &[&str]| -> Vec<&'static str> {
+            let contexts = names.iter().map(|name| KeyContext::parse(name).unwrap()).collect::<Vec<_>>();
+            let (bindings, pending) = keymap.bindings_for_input(&p, &contexts);
+            assert!(!pending);
+            bindings
+                .into_iter()
+                .map(|binding| {
+                    let action = binding.action();
+                    if action.partial_eq(&RestorePip) {
+                        "restore"
+                    } else if action.partial_eq(&TogglePip) {
+                        "toggle"
+                    } else {
+                        "other"
+                    }
+                })
+                .collect()
+        };
+        assert_eq!(matched(&["Root"]), vec!["restore"]);
+        assert_eq!(matched(&["Root", "Player"]).first(), Some(&"toggle"));
+        assert_eq!(matched(&["Root", "Tv", "Player"]).first(), Some(&"toggle"));
+        assert!(matched(&["Root", "TextInput"]).is_empty());
+        assert!(matched(&["Root", "Pip", "TextInput"]).is_empty());
+    }
 
     #[test]
     fn wide_windows_keep_the_list_and_the_saved_chat() {
