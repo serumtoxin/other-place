@@ -70,7 +70,7 @@ impl CardLog {
     }
 
     fn matches(&self, user_id: &str, login: &str, line: &ChatLine) -> bool {
-        !line.system && ((!user_id.is_empty() && line.msg.user_id == user_id) || line.msg.login.eq_ignore_ascii_case(login))
+        message_matches(&line.msg, line.system, user_id, login, &self.channel)
     }
 
     fn oldest_ms(&self) -> Option<i64> {
@@ -115,6 +115,31 @@ impl CardLog {
         self.lines = kept;
         self.seen = seen;
         self.list.reset(self.lines.len());
+    }
+}
+
+fn normalized_channel(channel: &str) -> String {
+    channel.trim().trim_start_matches('#').trim().to_lowercase()
+}
+
+fn channel_matches(message_channel: &str, card_channel: &str) -> bool {
+    let message_channel = normalized_channel(message_channel);
+    let card_channel = normalized_channel(card_channel);
+    !message_channel.is_empty() && message_channel == card_channel
+}
+
+fn message_matches(msg: &ChatMessage, system: bool, user_id: &str, login: &str, channel: &str) -> bool {
+    !system
+        && channel_matches(&msg.channel, channel)
+        && ((!user_id.is_empty() && msg.user_id == user_id) || msg.login.eq_ignore_ascii_case(login))
+}
+
+fn recent_title(combined: bool, channel: &str) -> String {
+    let channel = normalized_channel(channel);
+    if combined && !channel.is_empty() {
+        format!("Recent messages in #{channel}")
+    } else {
+        "Recent messages".to_string()
     }
 }
 
@@ -244,17 +269,12 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let channel = if channel.is_empty() {
-            self.channel.clone()
-        } else {
-            channel.trim_start_matches('#').to_lowercase()
-        };
+        let channel = normalized_channel(&channel);
+        let channel = if channel.is_empty() { normalized_channel(&self.channel) } else { channel };
         let held: Vec<Rc<ChatLine>> = self
             .lines
             .iter()
-            .filter(|l| {
-                !l.system && ((!user_id.is_empty() && l.msg.user_id == user_id) || l.msg.login.eq_ignore_ascii_case(&login))
-            })
+            .filter(|l| message_matches(&l.msg, l.system, &user_id, &login, &channel))
             .cloned()
             .collect();
         let note_text = self
@@ -428,7 +448,7 @@ impl ChatView {
             .when_some(card.log.save_status.clone(), |d, status| {
                 d.child(div().text_xs().text_color(theme::text_dim()).child(status))
             })
-            .child(widgets::section_title("Recent messages"))
+            .child(widgets::section_title(recent_title(self.combined(), &card.log.channel)))
             .child(
                 div()
                     .flex()
@@ -1082,5 +1102,28 @@ mod card_log_tests {
         assert_eq!(saved_log_name("Lirik", "xQc", "2027-01-01"), "lirik-xqc-chat-log-2027-01-01.txt");
         assert_eq!(saved_log_name("bad/name", " a b ", "2027-01-01"), "bad_name-a_b-chat-log-2027-01-01.txt");
         assert_eq!(saved_log_name("", "", "2027-01-01"), "unknown-unknown-chat-log-2027-01-01.txt");
+    }
+
+    #[test]
+    fn card_messages_stay_in_the_clicked_channel() {
+        let msg = |channel: &str, text: &str| ChatMessage {
+            channel: channel.to_string(),
+            user_id: "42".into(),
+            login: "Alice".into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let own_in_lirik = msg("#Lirik", "in lirik");
+        let own_in_xqc = msg("xQc", "in xqc");
+        let other_person = ChatMessage { channel: "lirik".into(), user_id: "99".into(), login: "Bob".into(), text: "not alice".into(), ..Default::default() };
+        assert!(message_matches(&own_in_lirik, false, "42", "alice", "lirik"));
+        assert!(message_matches(&own_in_xqc, false, "42", "alice", "#XQC"));
+        assert!(!message_matches(&own_in_xqc, false, "42", "alice", "lirik"));
+        assert!(!message_matches(&own_in_lirik, false, "42", "alice", "xqc"));
+        assert!(!message_matches(&own_in_lirik, true, "42", "alice", "lirik"));
+        assert!(!message_matches(&other_person, false, "42", "alice", "lirik"));
+        assert!(!message_matches(&msg("", "missing channel"), false, "42", "alice", "lirik"));
+        assert_eq!(recent_title(true, "#Lirik"), "Recent messages in #lirik");
+        assert_eq!(recent_title(false, "lirik"), "Recent messages");
     }
 }
