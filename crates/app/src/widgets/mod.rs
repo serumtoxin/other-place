@@ -23,7 +23,7 @@ pub use primitives::{
 };
 pub use select::Select;
 pub use slider::Slider;
-pub use text::{NAME_MAX, display_name, fit_name, fit_name_quiet, fit_quiet, fit_text, fit_text_as, shorten_name};
+pub use text::{display_name, fit_name, fit_name_quiet, fit_quiet, fit_text, fit_text_as, shorten_name};
 pub use tooltip::{ImageTooltip, Tooltip, tooltip_card};
 
 pub fn format_count(n: u64) -> String {
