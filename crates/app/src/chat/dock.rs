@@ -539,8 +539,8 @@ impl ChatDock {
 
     fn render_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let settings = self.app_state.read(cx).settings.chat.clone();
-        let mut labels: Vec<(String, bool)> = vec![("Now Playing".into(), true)];
-        labels.extend(settings.tabs.iter().map(|t| (t.label(), false)));
+        let mut labels: Vec<Option<String>> = vec![None];
+        labels.extend(settings.tabs.iter().map(|t| Some(t.label())));
         let renaming = self.renaming.as_ref().map(|(i, input, _)| (*i, input.clone()));
         let selected = self.selected;
         let playing: gpui::SharedString = match &self.watching {
@@ -551,8 +551,9 @@ impl ChatDock {
         let tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
-            .map(|(i, (label, pinned))| {
+            .map(|(i, label)| {
                 let active = i == selected;
+                let pinned = label.is_none();
                 if let Some((_, input)) = renaming.as_ref().filter(|(r, _)| *r == i) {
                     return div().w(px(120.)).child(text_field(input, window, cx).h(px(24.)).px_2()).into_any_element();
                 }
@@ -572,17 +573,12 @@ impl ChatDock {
                     .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
                     .when(pinned, |d| {
                         let tip = playing.clone();
-                        let name: gpui::SharedString = label.clone().into();
                         d.child(icon("play").size_3().text_color(theme::accent()))
-                            .tooltip(move |_, cx| widgets::Tooltip::with_subtitle(tip.clone(), name.clone(), cx))
+                            .tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
                     })
-                    .child(
-                        widgets::mono(11.).max_w(px(140.)).child(if pinned {
-                            widgets::fit_name_quiet(label.to_lowercase()).into_any_element()
-                        } else {
-                            widgets::fit_name("chat-tab-name", label.to_lowercase()).into_any_element()
-                        }),
-                    )
+                    .when_some(label, |d, label| {
+                        d.child(widgets::mono(11.).max_w(px(140.)).child(widgets::fit_name("chat-tab-name", label.to_lowercase())))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = i;
                         this.following_playback = false;
