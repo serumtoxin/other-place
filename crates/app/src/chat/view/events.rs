@@ -266,11 +266,23 @@ impl ChatView {
                 }
             }
         }
+        if self.user_card.is_some() {
+            let settings = self.settings(cx).clone();
+            let me = self.app_state.read(cx).my_login().map(|s| s.to_string());
+            let store = self.store.clone();
+            if let Some(card) = self.user_card.as_mut() {
+                store.update(cx, |store, _| card.log.rebuild(&settings, store, me.as_deref()));
+            }
+        }
         cx.notify();
     }
 
     pub(super) fn push_line(&mut self, line: ChatLine, cx: &mut Context<Self>) {
-        self.lines.push(Rc::new(line));
+        let line = Rc::new(line);
+        self.lines.push(line.clone());
+        if let Some(card) = self.user_card.as_mut() {
+            card.push_line(&line);
+        }
         let n = self.lines.len();
         self.list.splice(n - 1..n - 1, 1);
         let max = self.settings(cx).max_messages.max(50);

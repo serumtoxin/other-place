@@ -60,6 +60,7 @@ struct UserCard {
     display_name: String,
     note: Entity<TextInput>,
     info: Option<User>,
+    log: overlays::CardLog,
     _sub: Subscription,
 }
 

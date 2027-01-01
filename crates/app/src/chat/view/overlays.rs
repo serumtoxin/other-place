@@ -1,22 +1,238 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
     AnyElement, AppContext, AsyncApp, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::*, px,
+    ListAlignment, ListState, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    WeakEntity, Window, div, prelude::*, px,
 };
+use twitch::chat::{LogError, LogPager, LOGS_IVR_BATCH};
 use twitch::emotes::Provider;
+use twitch::irc::{ChatMessage, MessageKind};
 
 use super::messages::{emote_url, render_fragments};
 use super::{ChatView, ChatViewEvent, UserCard};
 use crate::chat::line_element::HoverKind;
-use crate::chat::message::ChatLine;
+use crate::chat::message::{self, ChatLine};
 use crate::emote_store::EmoteStore;
 use crate::runtime;
+use crate::settings::ChatSettings;
 use crate::theme;
 use crate::userdata::UserTag;
 use crate::widgets::input::{InputEvent, TextInput};
 use crate::widgets::{self, icon, icon_button};
+
+static CARD_GENERATION: AtomicU64 = AtomicU64::new(1);
+static LOG_CHANNELS: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OlderState {
+    Idle,
+    Loading,
+    Exhausted,
+    NotRecorded,
+    OptedOut,
+    Failed,
+}
+
+pub(super) struct CardLog {
+    pub(super) channel: String,
+    pub(super) lines: Vec<Rc<ChatLine>>,
+    pub(super) list: ListState,
+    pub(super) seen: HashSet<String>,
+    pub(super) older: OlderState,
+    pub(super) pager: Option<LogPager>,
+    pub(super) generation: u64,
+    pub(super) save_busy: bool,
+    pub(super) save_status: Option<String>,
+}
+
+impl CardLog {
+    pub(super) fn new(channel: String, held: Vec<Rc<ChatLine>>) -> Self {
+        let mut seen = HashSet::new();
+        for l in &held {
+            seen.insert(twitch::chat::log_message_key(&l.msg));
+        }
+        let list = ListState::new(held.len(), ListAlignment::Bottom, px(400.));
+        Self {
+            channel,
+            lines: held,
+            list,
+            seen,
+            older: OlderState::Idle,
+            pager: None,
+            generation: CARD_GENERATION.fetch_add(1, Ordering::Relaxed),
+            save_busy: false,
+            save_status: None,
+        }
+    }
+
+    fn matches(&self, user_id: &str, login: &str, line: &ChatLine) -> bool {
+        !line.system && ((!user_id.is_empty() && line.msg.user_id == user_id) || line.msg.login.eq_ignore_ascii_case(login))
+    }
+
+    fn oldest_ms(&self) -> Option<i64> {
+        self.lines.iter().map(|l| l.msg.timestamp_ms).min()
+    }
+
+    fn push_line(&mut self, line: &Rc<ChatLine>) {
+        let key = twitch::chat::log_message_key(&line.msg);
+        if !self.seen.insert(key) {
+            return;
+        }
+        let old = self.lines.len();
+        self.lines.push(line.clone());
+        self.list.splice(old..old, 1);
+    }
+
+    fn prepend(&mut self, lines: Vec<Rc<ChatLine>>) {
+        if lines.is_empty() {
+            return;
+        }
+        let n = lines.len();
+        let old = std::mem::take(&mut self.lines);
+        let mut all = lines;
+        all.extend(old);
+        self.lines = all;
+        self.list.splice(0..0, n);
+    }
+
+    pub(super) fn rebuild(&mut self, settings: &ChatSettings, store: &mut EmoteStore, me: Option<&str>) {
+        let mut kept = Vec::with_capacity(self.lines.len());
+        let mut seen = HashSet::new();
+        for l in self.lines.drain(..) {
+            if settings.filters.hides(&l.msg.login, &l.msg.text) {
+                continue;
+            }
+            let time = l.time.clone();
+            let mut nl = message::build_line(l.msg.clone(), store, settings, me, false);
+            nl.time = time;
+            seen.insert(twitch::chat::log_message_key(&nl.msg));
+            kept.push(Rc::new(nl));
+        }
+        self.lines = kept;
+        self.seen = seen;
+        self.list.reset(self.lines.len());
+    }
+}
+
+impl UserCard {
+    pub(super) fn push_line(&mut self, line: &Rc<ChatLine>) {
+        if self.log.matches(&self.user_id, &self.login, line) {
+            self.log.push_line(line);
+        }
+    }
+}
+
+fn cached_log_channels() -> Option<HashSet<String>> {
+    LOG_CHANNELS.lock().ok().and_then(|g| g.clone())
+}
+
+fn store_log_channels(channels: HashSet<String>) {
+    if let Ok(mut g) = LOG_CHANNELS.lock() {
+        *g = Some(channels);
+    }
+}
+
+fn log_row_time(ts_ms: i64) -> SharedString {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(ts_ms).single() {
+        Some(dt) => dt.format("%Y-%m-%d %H:%M").to_string().into(),
+        None => "".into(),
+    }
+}
+
+fn message_text(msg: &twitch::irc::ChatMessage) -> String {
+    if msg.text.is_empty() { msg.system_text.clone().unwrap_or_default() } else { msg.text.clone() }
+}
+
+#[derive(Clone)]
+pub(super) struct SavedEntry {
+    pub(super) ts_ms: i64,
+    pub(super) name: String,
+    pub(super) text: String,
+}
+
+fn format_chat_log(channel: &str, display_name: &str, login: &str, entries: &[SavedEntry]) -> String {
+    use chrono::{Local, TimeZone};
+    let fmt = |ms: i64| {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+            .unwrap_or_else(|| "unknown time".to_string())
+    };
+    let person = if display_name.is_empty() {
+        login.to_string()
+    } else if login.is_empty() || display_name.eq_ignore_ascii_case(login) {
+        display_name.to_string()
+    } else {
+        format!("{display_name} ({login})")
+    };
+    let chan = if channel.is_empty() { "#?".to_string() } else { format!("#{}", channel.trim_start_matches('#')) };
+    let range = match (entries.first(), entries.last()) {
+        (Some(a), Some(b)) => format!("{} – {}", fmt(a.ts_ms), fmt(b.ts_ms)),
+        _ => "none".to_string(),
+    };
+    let mut out = String::new();
+    out.push_str("Other Place chat log\n");
+    out.push_str(&format!("Channel: {chan}\n"));
+    out.push_str(&format!("Person: {person}\n"));
+    out.push_str(&format!("Time range: {range} (local time)\n"));
+    out.push_str(&format!("Messages: {}\n\n", entries.len()));
+    for e in entries {
+        let name = if e.name.is_empty() { &person } else { &e.name };
+        let text = e.text.replace(['\r', '\n'], " ");
+        out.push_str(&format!("{}  {name}: {text}\n", fmt(e.ts_ms)));
+    }
+    out
+}
+
+fn saved_log_name(channel: &str, login: &str, date: &str) -> String {
+    let clean = |s: &str| {
+        let t: String = s
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+            .collect();
+        let t = t.trim_matches('_').to_string();
+        if t.is_empty() { "unknown".to_string() } else { t }
+    };
+    format!("{}-{}-chat-log-{date}.txt", clean(channel), clean(login))
+}
+
+fn unique_log_path(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = Path::new(name).extension().and_then(|s| s.to_str());
+    for n in 2..10_000 {
+        let candidate = match ext {
+            Some(ext) => dir.join(format!("{stem}-{n}.{ext}")),
+            None => dir.join(format!("{stem}-{n}")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    first
+}
+
+fn saved_status_text(path: &Path, fallback: bool, downloads: Option<&Path>) -> String {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("chat log");
+    if fallback {
+        if downloads.is_some_and(|dir| path.parent() == Some(dir)) {
+            format!("Saved to Downloads/{name}")
+        } else {
+            format!("Saved to {}", path.display())
+        }
+    } else {
+        format!("Saved to {name}")
+    }
+}
 
 impl ChatView {
     pub(super) fn open_user_card(
@@ -24,9 +240,23 @@ impl ChatView {
         user_id: String,
         login: String,
         display_name: String,
+        channel: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let channel = if channel.is_empty() {
+            self.channel.clone()
+        } else {
+            channel.trim_start_matches('#').to_lowercase()
+        };
+        let held: Vec<Rc<ChatLine>> = self
+            .lines
+            .iter()
+            .filter(|l| {
+                !l.system && ((!user_id.is_empty() && l.msg.user_id == user_id) || l.msg.login.eq_ignore_ascii_case(&login))
+            })
+            .cloned()
+            .collect();
         let note_text = self
             .app_state
             .read(cx)
@@ -53,6 +283,7 @@ impl ChatView {
             display_name,
             note,
             info: None,
+            log: CardLog::new(channel, held),
             _sub: sub,
         });
         cx.notify();
@@ -89,17 +320,6 @@ impl ChatView {
             .as_ref()
             .map(|u| format!("Account created {}", widgets::relative_time(&u.created_at)))
             .unwrap_or_default();
-        let recent: Vec<Rc<ChatLine>> = self
-            .lines
-            .iter()
-            .rev()
-            .filter(|l| {
-                !l.system && (l.msg.user_id == card.user_id && !card.user_id.is_empty() || l.msg.login.eq_ignore_ascii_case(&card.login))
-            })
-            .take(15)
-            .cloned()
-            .collect();
-        let settings = state.settings.chat.clone();
         let tag_buttons = UserTag::ALL.iter().map(|tag| {
             let active = mark.tag == Some(*tag);
             let (uid, login, dn) = (card.user_id.clone(), card.login.clone(), card.display_name.clone());
@@ -127,6 +347,29 @@ impl ChatView {
         });
         let login_for_profile = card.login.clone();
         let mention = card.display_name.clone();
+        let load_button: Option<AnyElement> = match card.log.older {
+            OlderState::Idle => Some(
+                widgets::button("card-load-more", "Load more", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                    this.load_more(cx);
+                }))
+                .into_any_element(),
+            ),
+            OlderState::Failed => Some(
+                widgets::button("card-load-retry", "Try again", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                    this.load_more(cx);
+                }))
+                .into_any_element(),
+            ),
+            _ => None,
+        };
+        let older_text = match card.log.older {
+            OlderState::Idle => "Older messages from logs.ivr.fi",
+            OlderState::Loading => "Loading older messages from logs.ivr.fi…",
+            OlderState::Exhausted => "No older messages in the public log",
+            OlderState::NotRecorded => "This channel is not in the public log",
+            OlderState::OptedOut => "This person opted out of the public log",
+            OlderState::Failed => "Could not reach logs.ivr.fi",
+        };
         div()
             .id("user-card")
             .occlude()
@@ -168,6 +411,7 @@ impl ChatView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(widgets::button("card-profile", "Profile", widgets::ButtonStyle::Secondary, cx.listener(move |this, _, _, cx| {
                         this.user_card = None;
@@ -176,31 +420,438 @@ impl ChatView {
                     .child(widgets::button("card-mention", "Mention", widgets::ButtonStyle::Secondary, cx.listener(move |this, _, window, cx| {
                         this.user_card = None;
                         this.insert_text(&format!("@{mention}"), window, cx);
+                    })))
+                    .child(widgets::button("card-save-log", "Save log", widgets::ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
+                        this.save_card_log(cx);
                     }))),
             )
+            .when_some(card.log.save_status.clone(), |d, status| {
+                d.child(div().text_xs().text_color(theme::text_dim()).child(status))
+            })
             .child(widgets::section_title("Recent messages"))
             .child(
                 div()
-                    .id("card-recent")
                     .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .when_some(load_button, |d, b| d.child(b))
+                    .child(div().flex_1().min_w_0().text_xs().text_color(theme::text_dim()).child(older_text)),
+            )
+            .child(
+                gpui::list(card.log.list.clone(), cx.processor(|this: &mut ChatView, ix, _window, cx| this.render_card_line(ix, cx)))
+                    .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
                     .flex_1()
-                    .min_h_0()
-                    .flex_col()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .children(recent.into_iter().rev().enumerate().map(|(i, l)| {
-                        div()
-                            .id(("recent", i))
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_x(px(3.))
-                            .text_color(theme::text())
-                            .child(div().text_color(theme::text_dim()).text_xs().child(l.time.clone()))
-                            .children(render_fragments(&l, 10_000 + i * 100, &settings, cx))
-                    })),
+                    .min_h_0(),
             )
             .into_any_element()
+    }
+
+    fn render_card_line(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(line) = self.user_card.as_ref().and_then(|c| c.log.lines.get(ix).cloned()) else {
+            return div().into_any_element();
+        };
+        let settings = self.settings(cx).clone();
+        let system_only = line.msg.kind == MessageKind::UserNotice && line.msg.text.is_empty();
+        div()
+            .id(("recent", ix))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(3.))
+            .text_color(theme::text())
+            .child(div().text_color(theme::text_dim()).text_xs().child(line.time.clone()))
+            .when(system_only, |d| d.child(div().child(message_text(&line.msg))))
+            .when(!system_only, |d| d.children(render_fragments(&line, 10_000 + ix * 100, &settings, cx)))
+            .into_any_element()
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = self.user_card.as_ref() else { return };
+        if matches!(
+            card.log.older,
+            OlderState::Loading | OlderState::Exhausted | OlderState::NotRecorded | OlderState::OptedOut
+        ) {
+            return;
+        }
+        let card_gen = card.log.generation;
+        let channel = card.log.channel.clone();
+        let login = card.login.clone();
+        if login.is_empty() {
+            if let Some(card) = self.user_card.as_mut() {
+                card.log.older = OlderState::Failed;
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(card) = self.user_card.as_mut() {
+            card.log.older = OlderState::Loading;
+        }
+        cx.notify();
+        let http = runtime::http();
+        cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| {
+            enum Action {
+                List,
+                Page(twitch::chat::LogPageRequest),
+            }
+            enum Step {
+                Continue,
+                Stop,
+            }
+            for _ in 0..6 {
+                let action = match this.update(cx, |this, _| {
+                    let Some(card) = this.user_card.as_ref() else { return None };
+                    if card.log.generation != card_gen {
+                        return None;
+                    }
+                    match card.log.pager.as_ref() {
+                        None => Some(Action::List),
+                        Some(p) => p.next_request().map(Action::Page),
+                    }
+                }) {
+                    Ok(Some(a)) => a,
+                    Ok(None) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(card) = this.user_card.as_mut()
+                                && card.log.generation == card_gen
+                                && card.log.older == OlderState::Loading
+                            {
+                                card.log.older = OlderState::Exhausted;
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    Err(_) => return,
+                };
+                match action {
+                    Action::List => {
+                        let ch = channel.clone();
+                        let u = login.clone();
+                        let h = http.clone();
+                        let res = runtime::spawn(async move { twitch::chat::log_months(&h, &ch, &u).await }).await;
+                        match res {
+                            Ok(months) => {
+                                let cont = this
+                                    .update(cx, |this, cx| {
+                                        let Some(card) = this.user_card.as_mut() else { return false };
+                                        if card.log.generation != card_gen {
+                                            return false;
+                                        }
+                                        let before = card.log.oldest_ms();
+                                        let seen: Vec<String> = card.log.seen.iter().cloned().collect();
+                                        card.log.pager = Some(LogPager::new(months, before, seen, LOGS_IVR_BATCH));
+                                        if card.log.pager.as_ref().is_some_and(|p| p.is_done()) {
+                                            card.log.older = OlderState::Exhausted;
+                                            cx.notify();
+                                            return false;
+                                        }
+                                        true
+                                    })
+                                    .unwrap_or(false);
+                                if cont {
+                                    continue;
+                                }
+                                return;
+                            }
+                            Err(LogError::NotFound) => {
+                                let channels = match cached_log_channels() {
+                                    Some(c) => Ok(c),
+                                    None => {
+                                        let h = http.clone();
+                                        let fetched = runtime::spawn(async move { twitch::chat::log_channels(&h).await }).await;
+                                        if let Ok(c) = &fetched {
+                                            store_log_channels(c.clone());
+                                        }
+                                        fetched
+                                    }
+                                };
+                                let state = match channels {
+                                    Ok(set) => {
+                                        if set.contains(&channel.to_lowercase()) {
+                                            OlderState::Exhausted
+                                        } else {
+                                            OlderState::NotRecorded
+                                        }
+                                    }
+                                    Err(e) => {
+                                        log::debug!("logs.ivr.fi channels failed: {e}");
+                                        OlderState::Failed
+                                    }
+                                };
+                                let _ = this.update(cx, |this, cx| {
+                                    let Some(card) = this.user_card.as_mut() else { return };
+                                    if card.log.generation != card_gen {
+                                        return;
+                                    }
+                                    card.log.older = state;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            Err(LogError::OptedOut) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    let Some(card) = this.user_card.as_mut() else { return };
+                                    if card.log.generation != card_gen {
+                                        return;
+                                    }
+                                    card.log.older = OlderState::OptedOut;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            Err(LogError::Failed(e)) => {
+                                log::debug!("logs.ivr.fi list failed: {e}");
+                                let _ = this.update(cx, |this, cx| {
+                                    let Some(card) = this.user_card.as_mut() else { return };
+                                    if card.log.generation != card_gen {
+                                        return;
+                                    }
+                                    card.log.older = OlderState::Failed;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                        }
+                    }
+                    Action::Page(req) => {
+                        let ch = channel.clone();
+                        let u = login.clone();
+                        let h = http.clone();
+                        let r = req.clone();
+                        let res = runtime::spawn(async move {
+                            twitch::chat::log_month_raw(&h, &ch, &u, r.month, r.offset, r.limit).await
+                        })
+                        .await;
+                        match res {
+                            Ok(body) => {
+                                let step = this.update(cx, |this, cx| {
+                                    let (batch, pager_done) = {
+                                        let Some(card) = this.user_card.as_mut() else { return Step::Stop };
+                                        if card.log.generation != card_gen {
+                                            return Step::Stop;
+                                        }
+                                        let (batch, done) = match card.log.pager.as_mut() {
+                                            Some(p) => (p.accept(&req, &body), p.is_done()),
+                                            None => return Step::Stop,
+                                        };
+                                        if batch.is_empty() {
+                                            if done {
+                                                card.log.older = OlderState::Exhausted;
+                                                cx.notify();
+                                                return Step::Stop;
+                                            }
+                                            return Step::Continue;
+                                        }
+                                        (batch, done)
+                                    };
+                                    let settings = this.app_state.read(cx).settings.chat.clone();
+                                    let me = this.app_state.read(cx).my_login().map(|s| s.to_string());
+                                    let visible: Vec<ChatMessage> =
+                                        batch.into_iter().filter(|m| !settings.filters.hides(&m.login, &m.text)).collect();
+                                    let store = this.store.clone();
+                                    let lines: Vec<Rc<ChatLine>> = store.update(cx, |store, _| {
+                                        visible
+                                            .into_iter()
+                                            .map(|m| {
+                                                let ts = m.timestamp_ms;
+                                                let mut l = message::build_line(m, store, &settings, me.as_deref(), false);
+                                                l.time = log_row_time(ts);
+                                                Rc::new(l)
+                                            })
+                                            .collect()
+                                    });
+                                    if lines.is_empty() {
+                                        let Some(card) = this.user_card.as_mut() else { return Step::Stop };
+                                        if card.log.generation != card_gen {
+                                            return Step::Stop;
+                                        }
+                                        if pager_done {
+                                            card.log.older = OlderState::Exhausted;
+                                            cx.notify();
+                                            return Step::Stop;
+                                        }
+                                        return Step::Continue;
+                                    }
+                                    let Some(card) = this.user_card.as_mut() else { return Step::Stop };
+                                    if card.log.generation != card_gen {
+                                        return Step::Stop;
+                                    }
+                                    let mut fresh = Vec::with_capacity(lines.len());
+                                    for line in lines {
+                                        let key = twitch::chat::log_message_key(&line.msg);
+                                        if card.log.seen.insert(key) {
+                                            fresh.push(line);
+                                        }
+                                    }
+                                    if fresh.is_empty() {
+                                        if pager_done {
+                                            card.log.older = OlderState::Exhausted;
+                                            cx.notify();
+                                            return Step::Stop;
+                                        }
+                                        return Step::Continue;
+                                    }
+                                    card.log.prepend(fresh);
+                                    card.log.older = if pager_done { OlderState::Exhausted } else { OlderState::Idle };
+                                    cx.notify();
+                                    Step::Stop
+                                });
+                                match step {
+                                    Ok(Step::Continue) => continue,
+                                    _ => return,
+                                }
+                            }
+                            Err(LogError::NotFound) => {
+                                let cont = this
+                                    .update(cx, |this, cx| {
+                                        let Some(card) = this.user_card.as_mut() else { return false };
+                                        if card.log.generation != card_gen {
+                                            return false;
+                                        }
+                                        let Some(pager) = card.log.pager.as_mut() else { return false };
+                                        pager.skip_missing();
+                                        if pager.is_done() {
+                                            card.log.older = OlderState::Exhausted;
+                                            cx.notify();
+                                            return false;
+                                        }
+                                        true
+                                    })
+                                    .unwrap_or(false);
+                                if cont {
+                                    continue;
+                                }
+                                return;
+                            }
+                            Err(LogError::OptedOut) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    let Some(card) = this.user_card.as_mut() else { return };
+                                    if card.log.generation != card_gen {
+                                        return;
+                                    }
+                                    card.log.older = OlderState::OptedOut;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            Err(LogError::Failed(e)) => {
+                                log::debug!("logs.ivr.fi page failed: {e}");
+                                let _ = this.update(cx, |this, cx| {
+                                    let Some(card) = this.user_card.as_mut() else { return };
+                                    if card.log.generation != card_gen {
+                                        return;
+                                    }
+                                    card.log.older = OlderState::Failed;
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Some(card) = this.user_card.as_mut()
+                    && card.log.generation == card_gen
+                    && card.log.older == OlderState::Loading
+                {
+                    card.log.older = OlderState::Idle;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save_card_log(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = self.user_card.as_ref() else { return };
+        if card.log.save_busy {
+            return;
+        }
+        let card_gen = card.log.generation;
+        if card.log.lines.is_empty() {
+            if let Some(card) = self.user_card.as_mut() {
+                card.log.save_status = Some("No messages to save".to_string());
+            }
+            cx.notify();
+            return;
+        }
+        let channel = card.log.channel.clone();
+        let login = card.login.clone();
+        let display_name = card.display_name.clone();
+        let entries: Vec<SavedEntry> = card
+            .log
+            .lines
+            .iter()
+            .map(|l| SavedEntry {
+                ts_ms: l.msg.timestamp_ms,
+                name: if l.msg.display_name.is_empty() { l.msg.login.clone() } else { l.msg.display_name.clone() },
+                text: message_text(&l.msg),
+            })
+            .collect();
+        if let Some(card) = self.user_card.as_mut() {
+            card.log.save_busy = true;
+        }
+        let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let suggested = saved_log_name(&channel, if login.is_empty() { &display_name } else { &login }, &date);
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let downloads = dirs::download_dir();
+        cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| {
+            let target = match rx.await {
+                Ok(Ok(Some(path))) => Some((path, false)),
+                Ok(Ok(None)) => None,
+                Ok(Err(e)) => {
+                    log::debug!("save dialog unavailable: {e}");
+                    let folder = downloads.clone().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
+                    Some((folder, true))
+                }
+                Err(_) => None,
+            };
+            let Some((target, fallback)) = target else {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(card) = this.user_card.as_mut()
+                        && card.log.generation == card_gen
+                    {
+                        card.log.save_busy = false;
+                        cx.notify();
+                    }
+                });
+                return;
+            };
+            let result = runtime::spawn(async move {
+                let text = format_chat_log(&channel, &display_name, &login, &entries);
+                let path = if fallback {
+                    let _ = std::fs::create_dir_all(&target);
+                    unique_log_path(&target, &suggested)
+                } else {
+                    target
+                };
+                match std::fs::write(&path, text) {
+                    Ok(()) => (Ok((path, fallback)), downloads),
+                    Err(e) => (Err(e.to_string()), downloads),
+                }
+            })
+            .await;
+            let (outcome, downloads) = result;
+            let _ = this.update(cx, |this, cx| {
+                let Some(card) = this.user_card.as_mut() else { return };
+                if card.log.generation != card_gen {
+                    return;
+                }
+                card.log.save_busy = false;
+                card.log.save_status = Some(match outcome {
+                    Ok((path, fallback)) => saved_status_text(&path, fallback, downloads.as_deref()),
+                    Err(e) => {
+                        log::debug!("save log failed: {e}");
+                        "Could not save the log".to_string()
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn render_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -402,4 +1053,34 @@ impl ChatView {
 
 fn tooltip_card(image: Option<String>, title: String, subtitle: String) -> AnyElement {
     widgets::tooltip_card(image, title, subtitle, px(96.))
+}
+
+#[cfg(test)]
+mod card_log_tests {
+    use super::*;
+
+    #[test]
+    fn saved_log_names_the_channel_person_and_range() {
+        let entries = vec![
+            SavedEntry { ts_ms: 1_777_241_402_009, name: "AliceA".into(), text: "first line".into() },
+            SavedEntry { ts_ms: 1_777_241_464_448, name: "AliceA".into(), text: "second line".into() },
+        ];
+        let out = format_chat_log("testchan", "AliceA", "alice", &entries);
+        assert!(out.starts_with("Other Place chat log\n"));
+        assert!(out.contains("Channel: #testchan\n"));
+        assert!(out.contains("Person: AliceA (alice)\n"));
+        assert!(out.contains("Time range: "));
+        assert!(out.contains(" (local time)\n"));
+        assert!(out.contains("Messages: 2\n\n"));
+        let first = out.find("AliceA: first line").unwrap();
+        let second = out.find("AliceA: second line").unwrap();
+        assert!(first < second);
+    }
+
+    #[test]
+    fn saved_log_file_names_are_clean() {
+        assert_eq!(saved_log_name("Lirik", "xQc", "2027-01-01"), "lirik-xqc-chat-log-2027-01-01.txt");
+        assert_eq!(saved_log_name("bad/name", " a b ", "2027-01-01"), "bad_name-a_b-chat-log-2027-01-01.txt");
+        assert_eq!(saved_log_name("", "", "2027-01-01"), "unknown-unknown-chat-log-2027-01-01.txt");
+    }
 }

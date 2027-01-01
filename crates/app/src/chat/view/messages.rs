@@ -32,8 +32,8 @@ impl ChatView {
         let weak = cx.entity().downgrade();
         let on_hit: Rc<dyn Fn(Hit, &mut Window, &mut App)> = Rc::new(move |hit, window, cx| {
             weak.update(cx, |this, cx| match hit {
-                Hit::Name { user_id, login, display_name } => this.open_user_card(user_id, login, display_name, window, cx),
-                Hit::Mention(login) => this.open_user_card(String::new(), login.clone(), login, window, cx),
+                Hit::Name { user_id, login, display_name, channel } => this.open_user_card(user_id, login, display_name, channel, window, cx),
+                Hit::Mention { login, channel } => this.open_user_card(String::new(), login.clone(), login, channel, window, cx),
                 Hit::Link(url) => cx.open_url(&url),
                 Hit::Thread(ix) => {
                     this.thread = this.lines.get(ix).and_then(|l| l.msg.thread_id.clone());
@@ -298,13 +298,14 @@ pub(super) fn render_fragments(line: &ChatLine, id_base: usize, settings: &ChatS
             Fragment::Emote { emote, overlays } => emote_element(emote, overlays, id_base + i, emote_h, settings.animated_emotes),
             Fragment::Mention(m) => {
                 let login = m.trim_start_matches('@').trim_end_matches([',', '.', ':', '!', '?']).to_string();
+                let channel = line.msg.channel.clone();
                 div()
                     .id(("mention", id_base + i))
                     .font_weight(FontWeight::BOLD)
                     .cursor_pointer()
                     .child(m.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_user_card(String::new(), login.to_lowercase(), login.clone(), window, cx);
+                        this.open_user_card(String::new(), login.to_lowercase(), login.clone(), channel.clone(), window, cx);
                     }))
                     .into_any_element()
             }

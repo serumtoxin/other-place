@@ -521,6 +521,360 @@ pub async fn recent_messages(http: &reqwest::Client, channel: &str, limit: u32) 
         .collect())
 }
 
+pub const LOGS_IVR_BATCH: usize = 100;
+const LOGS_IVR: &str = "https://logs.ivr.fi";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LogMonth {
+    pub year: u32,
+    pub month: u32,
+}
+
+impl LogMonth {
+    pub fn start_ms(self) -> i64 {
+        use chrono::{NaiveDate, TimeZone, Utc};
+        NaiveDate::from_ymd_opt(self.year as i32, self.month, 1)
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .map(|dt| Utc.from_utc_datetime(&dt).timestamp_millis())
+            .unwrap_or(i64::MAX)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogError {
+    NotFound,
+    OptedOut,
+    Failed(String),
+}
+
+impl std::fmt::Display for LogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LogError::NotFound => write!(f, "not found"),
+            LogError::OptedOut => write!(f, "opted out"),
+            LogError::Failed(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+fn log_error_for(status: reqwest::StatusCode) -> LogError {
+    match status.as_u16() {
+        404 => LogError::NotFound,
+        403 => LogError::OptedOut,
+        code => LogError::Failed(format!("HTTP {code}")),
+    }
+}
+
+fn log_url(path: &[&str]) -> Result<url::Url, LogError> {
+    let mut url = url::Url::parse(LOGS_IVR).map_err(|e| LogError::Failed(e.to_string()))?;
+    url.path_segments_mut().map_err(|_| LogError::Failed("bad logs url".into()))?.extend(path);
+    Ok(url)
+}
+
+pub async fn log_months(http: &reqwest::Client, channel: &str, user: &str) -> Result<Vec<LogMonth>, LogError> {
+    let mut url = log_url(&["list"])?;
+    url.query_pairs_mut()
+        .append_pair("channel", &channel.to_lowercase())
+        .append_pair("user", &user.to_lowercase());
+    let resp = http.get(url).send().await.map_err(|e| LogError::Failed(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(log_error_for(resp.status()));
+    }
+    let body = resp.text().await.map_err(|e| LogError::Failed(e.to_string()))?;
+    parse_log_months(&body)
+}
+
+pub fn parse_log_months(body: &str) -> Result<Vec<LogMonth>, LogError> {
+    #[derive(serde::Deserialize)]
+    struct RawMonth {
+        year: String,
+        month: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Resp {
+        #[serde(rename = "availableLogs", default)]
+        available_logs: Vec<RawMonth>,
+    }
+    let resp: Resp = serde_json::from_str(body).map_err(|e| LogError::Failed(e.to_string()))?;
+    let mut months = Vec::new();
+    for raw in resp.available_logs {
+        let (Ok(year), Ok(month)) = (raw.year.parse::<u32>(), raw.month.parse::<u32>()) else { continue };
+        if year > 0 && (1..=12).contains(&month) {
+            months.push(LogMonth { year, month });
+        }
+    }
+    months.sort_by(|a, b| (b.year, b.month).cmp(&(a.year, a.month)));
+    months.dedup();
+    Ok(months)
+}
+
+pub async fn log_channels(http: &reqwest::Client) -> Result<HashSet<String>, LogError> {
+    let url = log_url(&["channels"])?;
+    let resp = http.get(url).send().await.map_err(|e| LogError::Failed(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(log_error_for(resp.status()));
+    }
+    let body = resp.text().await.map_err(|e| LogError::Failed(e.to_string()))?;
+    parse_log_channels(&body)
+}
+
+pub fn parse_log_channels(body: &str) -> Result<HashSet<String>, LogError> {
+    #[derive(serde::Deserialize)]
+    struct Channel {
+        name: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        channels: Vec<Channel>,
+    }
+    let resp: Resp = serde_json::from_str(body).map_err(|e| LogError::Failed(e.to_string()))?;
+    Ok(resp.channels.into_iter().map(|c| c.name.to_lowercase()).filter(|n| !n.is_empty()).collect())
+}
+
+pub async fn log_month_raw(
+    http: &reqwest::Client,
+    channel: &str,
+    user: &str,
+    month: LogMonth,
+    offset: u64,
+    limit: usize,
+) -> Result<String, LogError> {
+    let year = month.year.to_string();
+    let mon = month.month.to_string();
+    let channel = channel.to_lowercase();
+    let user = user.to_lowercase();
+    let mut url = log_url(&["channel", &channel, "user", &user, &year, &mon])?;
+    url.query_pairs_mut()
+        .append_pair("raw", "true")
+        .append_pair("reverse", "true")
+        .append_pair("limit", &limit.to_string())
+        .append_pair("offset", &offset.to_string());
+    let resp = http.get(url).send().await.map_err(|e| LogError::Failed(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(log_error_for(resp.status()));
+    }
+    resp.text().await.map_err(|e| LogError::Failed(e.to_string()))
+}
+
+pub fn parse_log_lines(body: &str) -> Vec<ChatMessage> {
+    body.lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(IrcMessage::parse)
+        .filter(|m| m.command == "PRIVMSG" || m.command == "USERNOTICE")
+        .filter_map(|m| ChatMessage::from_irc(&m))
+        .map(|mut m| {
+            m.historical = true;
+            m
+        })
+        .collect()
+}
+
+pub fn log_message_key(m: &ChatMessage) -> String {
+    if !m.id.is_empty() {
+        format!("id:{}", m.id)
+    } else {
+        format!("t:{}:{}:{}", m.timestamp_ms, m.login.to_lowercase(), m.text)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPageRequest {
+    pub month: LogMonth,
+    pub offset: u64,
+    pub limit: usize,
+}
+
+pub struct LogPager {
+    months: Vec<LogMonth>,
+    month_ix: usize,
+    offset: u64,
+    limit: usize,
+    before_ms: Option<i64>,
+    seen: HashSet<String>,
+}
+
+impl LogPager {
+    pub fn new(
+        mut months: Vec<LogMonth>,
+        before_ms: Option<i64>,
+        seen: impl IntoIterator<Item = String>,
+        limit: usize,
+    ) -> Self {
+        months.sort_by(|a, b| (b.year, b.month).cmp(&(a.year, a.month)));
+        months.dedup();
+        let month_ix = match before_ms {
+            Some(ms) => months.iter().position(|m| m.start_ms() <= ms).unwrap_or(months.len()),
+            None => 0,
+        };
+        Self { months, month_ix, offset: 0, limit: limit.max(1), before_ms, seen: seen.into_iter().collect() }
+    }
+
+    pub fn next_request(&self) -> Option<LogPageRequest> {
+        let month = *self.months.get(self.month_ix)?;
+        Some(LogPageRequest { month, offset: self.offset, limit: self.limit })
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.month_ix >= self.months.len()
+    }
+
+    fn advance_month(&mut self) {
+        self.month_ix += 1;
+        self.offset = 0;
+    }
+
+    pub fn skip_missing(&mut self) {
+        self.advance_month();
+    }
+
+    pub fn accept(&mut self, request: &LogPageRequest, body: &str) -> Vec<ChatMessage> {
+        debug_assert_eq!(self.next_request().as_ref(), Some(request));
+        let raw_lines = body.lines().filter(|l| !l.trim().is_empty()).count();
+        let mut accepted = Vec::new();
+        for m in parse_log_lines(body) {
+            let key = log_message_key(&m);
+            if self.seen.contains(&key) {
+                continue;
+            }
+            if self.before_ms.is_some_and(|before| m.timestamp_ms >= before) {
+                continue;
+            }
+            self.seen.insert(key);
+            accepted.push(m);
+        }
+        if let Some(oldest) = accepted.iter().map(|m| m.timestamp_ms).min() {
+            self.before_ms = Some(self.before_ms.map_or(oldest, |b| b.min(oldest)));
+        }
+        accepted.sort_by_key(|m| m.timestamp_ms);
+        if raw_lines < request.limit {
+            self.advance_month();
+        } else {
+            self.offset += raw_lines as u64;
+        }
+        accepted
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!("{}/testdata/logs/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn parses_available_months_and_channels() {
+        let months = parse_log_months(&fixture("list.json")).unwrap();
+        assert_eq!(
+            months,
+            vec![
+                LogMonth { year: 2026, month: 10 },
+                LogMonth { year: 2026, month: 4 },
+                LogMonth { year: 2025, month: 9 },
+            ]
+        );
+        let channels = parse_log_channels(&fixture("channels.json")).unwrap();
+        assert!(channels.contains("testchan"));
+        assert!(channels.contains("loudmouth"));
+        assert!(!channels.contains("ron"));
+    }
+
+    #[test]
+    fn parses_saved_raw_responses() {
+        let apr = parse_log_lines(&fixture("month_2026_4.txt"));
+        assert_eq!(apr.len(), 3);
+        assert_eq!(apr[0].text, "fourth line");
+        assert_eq!(apr[1].text, "third line");
+        assert_eq!(apr[2].text, "second line");
+        assert_eq!(apr[0].display_name, "Alice");
+        assert_eq!(apr[0].login, "alice");
+        assert_eq!(apr[0].channel, "testchan");
+        assert_eq!(apr[0].user_id, "42");
+        assert_eq!(apr[0].color.as_deref(), Some("#1E90FF"));
+        assert_eq!(apr[0].timestamp_ms, 1777241464448);
+        assert!(apr.iter().all(|m| m.historical));
+
+        let sep = parse_log_lines(&fixture("month_2025_9.txt"));
+        assert_eq!(sep.len(), 1);
+        assert_eq!(sep[0].kind, MessageKind::UserNotice);
+        assert_eq!(sep[0].text, "");
+        assert_eq!(sep[0].system_text.as_deref(), Some("Alice gifted a Tier 1 sub to Bob!"));
+
+        let action = parse_log_lines("@tmi-sent-ts=1000;id=a;display-name=Alice :alice!alice@alice PRIVMSG #testchan :\u{1}ACTION waves\u{1}");
+        assert_eq!(action.len(), 1);
+        assert_eq!(action[0].kind, MessageKind::Action);
+        assert_eq!(action[0].text, "waves");
+    }
+
+    #[test]
+    fn pager_starts_at_month_containing_oldest_message() {
+        let months = parse_log_months(&fixture("list.json")).unwrap();
+        let pager = LogPager::new(months.clone(), Some(1777241464448), [], 2);
+        let req = pager.next_request().unwrap();
+        assert_eq!(req.month, LogMonth { year: 2026, month: 4 });
+        assert_eq!(req.offset, 0);
+        assert_eq!(req.limit, 2);
+
+        let newest = LogPager::new(months.clone(), None, [], 2);
+        assert_eq!(newest.next_request().unwrap().month, LogMonth { year: 2026, month: 10 });
+
+        let nothing = LogPager::new(months, Some(1735689600000), [], 2);
+        assert!(nothing.is_done());
+        assert!(nothing.next_request().is_none());
+    }
+
+    #[test]
+    fn pager_pages_across_months_without_duplicates() {
+        let months = parse_log_months(&fixture("list.json")).unwrap();
+        let oct = fixture("month_2026_10.txt");
+        let apr = fixture("month_2026_4.txt");
+        let sep = fixture("month_2025_9.txt");
+        let apr_lines: Vec<&str> = apr.lines().collect();
+        let mut pager = LogPager::new(months, Some(1777241500000), ["id:msg-apr-4".to_string()], 2);
+
+        let req = pager.next_request().unwrap();
+        assert_eq!((req.month.month, req.offset), (4, 0));
+        let page0 = apr_lines[..2].join("\n");
+        let first = pager.accept(&req, &page0);
+        assert_eq!(first.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["third line"]);
+
+        let req = pager.next_request().unwrap();
+        assert_eq!((req.month.month, req.offset), (4, 2));
+        let page1 = apr_lines[2..].join("\n");
+        let second = pager.accept(&req, &page1);
+        assert_eq!(second.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["second line"]);
+        assert_eq!(pager.next_request().unwrap().offset, 4);
+
+        pager.skip_missing();
+        let req = pager.next_request().unwrap();
+        assert_eq!((req.month.year, req.month.month, req.offset), (2025, 9, 0));
+        let third = pager.accept(&req, &sep);
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].system_text.as_deref(), Some("Alice gifted a Tier 1 sub to Bob!"));
+        assert!(pager.is_done());
+        assert!(pager.next_request().is_none());
+        let _ = oct;
+    }
+
+    #[test]
+    fn pager_skips_newer_messages_and_hidden_commands() {
+        let months = parse_log_months(&fixture("list.json")).unwrap();
+        let mut pager = LogPager::new(months, Some(1777241464448), [], 100);
+        let req = pager.next_request().unwrap();
+        let batch = pager.accept(&req, &fixture("month_2026_4.txt"));
+        assert_eq!(batch.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["second line", "third line"]);
+        assert_eq!(pager.next_request().unwrap().month, LogMonth { year: 2025, month: 9 });
+
+        let mut pager = LogPager::new(parse_log_months(&fixture("list.json")).unwrap(), None, [], 100);
+        let req = pager.next_request().unwrap();
+        let batch = pager.accept(&req, &fixture("month_2026_10.txt"));
+        assert_eq!(batch.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["newer two", "newer one"]);
+        assert_eq!(pager.next_request().unwrap().month, LogMonth { year: 2026, month: 4 });
+    }
+}
+
 #[cfg(test)]
 mod join_limiter_tests {
     use super::*;
