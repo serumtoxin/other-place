@@ -245,18 +245,6 @@ color_fns!(
     hud_scrim_top, hud_scrim_bottom, hud_scrim_end, on_tag, shadow,
 );
 
-/// Soft yellow halo around the disconnect alarm's bright flash.
-pub fn alarm_glow() -> Vec<BoxShadow> {
-    let light = is_light();
-    vec![BoxShadow {
-        color: alarm_bright().opacity(if light { 0.9 } else { 0.75 }),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(if light { 5. } else { 6. }),
-        spread_radius: px(if light { 0.5 } else { 0. }),
-        inset: false,
-    }]
-}
-
 /// Top-down video HUD gradient scrim (dark at top edge fading to transparent).
 pub fn hud_gradient_top() -> Background {
     gpui::linear_gradient(

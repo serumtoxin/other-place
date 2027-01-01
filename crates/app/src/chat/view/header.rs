@@ -203,17 +203,9 @@ impl ChatView {
                             .size(px(8.))
                             .rounded_full()
                             .when(alarm && reduce, |d| d.bg(theme::alarm_bright()))
-                            .when(bright, |d| d.bg(theme::alarm_bright()).shadow(theme::alarm_glow()))
+                            .when(bright, |d| d.bg(theme::alarm_bright()))
                             .when(alarm && !reduce && !bright, |d| d.bg(theme::alarm_dim()))
-                            .when(!alarm && live_state == LiveState::Live, |d| {
-                                d.bg(theme::live()).shadow(vec![gpui::BoxShadow {
-                                    color: theme::live().opacity(0.7),
-                                    offset: gpui::point(px(0.), px(0.)),
-                                    blur_radius: px(6.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
-                            })
+                            .when(!alarm && live_state == LiveState::Live, |d| d.bg(theme::live()))
                             .when(!alarm && live_state == LiveState::Offline, |d| d.border(px(1.5)).border_color(theme::text_dim()))
                             .when(!alarm && live_state == LiveState::Unknown, |d| {
                                 d.child(div().size(px(5.)).rounded_full().bg(theme::text_dim().opacity(0.5)))
