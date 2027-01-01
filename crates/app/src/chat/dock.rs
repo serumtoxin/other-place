@@ -17,7 +17,7 @@ use crate::theme;
 use crate::userdata::HistoryKind;
 use crate::widgets::channel_search::{self, ChannelSearch};
 use crate::widgets::input::{InputEvent, TextInput, text_field};
-use crate::widgets::{self, icon, icon_button};
+use crate::widgets::{self, icon, icon_button, mono};
 
 struct GlobalChatDock(Entity<ChatDock>);
 impl Global for GlobalChatDock {}
@@ -555,34 +555,40 @@ impl ChatDock {
                 let active = i == selected;
                 let pinned = label.is_none();
                 if let Some((_, input)) = renaming.as_ref().filter(|(r, _)| *r == i) {
-                    return div().w(px(120.)).child(text_field(input, window, cx).h(px(24.)).px_2()).into_any_element();
+                    return div().w(px(140.)).child(text_field(input, window, cx)).into_any_element();
                 }
-                div()
-                    .id(("chat-tab", i))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .h(px(26.))
-                    .px_2p5()
-                    .rounded_full()
-                    .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
-                    .text_color(if active { theme::text() } else { theme::text_muted() })
-                    .cursor_pointer()
-                    .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
-                    .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
+                let focus = window
+                    .use_keyed_state(("chat-tab-focus", i), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone()
+                    .tab_stop(true);
+                let focus_click = focus.clone();
+                let focus_key = focus.clone();
+                widgets::tab(("chat-tab", i), active)
+                    .track_focus(&focus)
+                    .focus_visible(|s| s.border_color(theme::accent()))
                     .when(pinned, |d| {
                         let tip = playing.clone();
-                        d.child(icon("play").size_3().text_color(theme::accent()))
+                        d.child(icon("play").size_3p5().text_color(theme::accent()))
                             .tooltip(move |_, cx| widgets::Tooltip::view(tip.clone(), cx))
                     })
                     .when_some(label, |d, label| {
-                        d.child(widgets::mono(11.).max_w(px(140.)).child(widgets::fit_name("chat-tab-name", label.to_lowercase())))
+                        d.child(mono(theme::text::SM).max_w(px(140.)).child(widgets::fit_name("chat-tab-name", label.to_lowercase())))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&focus_click, cx);
                         this.selected = i;
                         this.following_playback = false;
                         cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
+                            cx.stop_propagation();
+                            window.focus(&focus_key, cx);
+                            this.selected = i;
+                            this.following_playback = false;
+                            cx.notify();
+                        }
                     }))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                         this.menu = Some((i, e.position));
@@ -629,7 +635,6 @@ impl ChatDock {
                 div()
                     .flex()
                     .flex_col()
-                    .py_1()
                     .child(widgets::menu_item(
                         "tab-edit",
                         "settings",
@@ -662,7 +667,7 @@ impl ChatDock {
             .position(pos)
             .priority(theme::z::MENU)
             .width(px(180.))
-            .no_padding()
+            .padding(px(theme::spacing::POPOVER_MENU_PAD))
             .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
@@ -678,7 +683,7 @@ impl ChatDock {
         };
         let label = self.tabs(cx).iter().find(|t| t.id == tab_id).map(|t| t.label()).unwrap_or_default();
         let field_label = |text: &'static str| {
-            widgets::mono(10.).text_color(theme::text_muted()).child(text)
+            widgets::mono(theme::text::SM).text_color(theme::text_muted()).child(text)
         };
         Some(
             widgets::Popover::new(
@@ -688,12 +693,12 @@ impl ChatDock {
                     .flex_col()
                     .gap_2()
                     .child(widgets::section_title("Edit chat tab"))
-                    .child(div().text_xs().text_color(theme::text_dim()).child(format!("Editing {label}")))
+                    .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(format!("Editing {label}")))
                     .child(field_label("CHANNELS"))
-                    .child(text_field(&channels, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
+                    .child(text_field(&channels, window, cx))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(theme::text::MD))
                             .text_color(if invalid { theme::live() } else { theme::text_dim() })
                             .child(if invalid {
                                 "Enter at least one channel."
@@ -702,8 +707,8 @@ impl ChatDock {
                             }),
                     )
                     .child(field_label("TAB NAME (OPTIONAL)"))
-                    .child(text_field(&name, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
-                    .child(div().text_xs().text_color(theme::text_dim()).child("Leave the name empty to use the channel names."))
+                    .child(text_field(&name, window, cx))
+                    .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child("Leave the name empty to use the channel names."))
                     .child(
                         div()
                             .flex()
@@ -768,7 +773,7 @@ impl ChatDock {
         Some(
             widgets::popover_surface("chat-add-tab")
                 .absolute()
-                .top(px(36.))
+                .top(px(theme::spacing::BAR_H))
                 .right_1()
                 .w(px(320.))
                 .max_w(gpui::relative(0.96))
@@ -781,7 +786,7 @@ impl ChatDock {
                     cx.notify();
                 }))
                 .child(widgets::section_title("New chat tab"))
-                .child(text_field(&input, window, cx).h(px(theme::spacing::CONTROL_H)).px_3())
+                .child(text_field(&input, window, cx))
                 .when_some(notice, |d, text| {
                     d.child(
                         div()
@@ -789,7 +794,7 @@ impl ChatDock {
                             .flex_col()
                             .items_start()
                             .gap_2()
-                            .child(div().text_xs().text_color(theme::text_dim()).child(text))
+                            .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(text))
                             .when(status == SearchStatus::Failed, |d| {
                                 d.child(widgets::button("chat-add-search-retry", "try again", widgets::ButtonStyle::Secondary, retry))
                             }),
@@ -798,7 +803,7 @@ impl ChatDock {
                 .children(channel_search::result_rows(&results, selected, "chat-add-result", pick))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(theme::text::MD))
                         .text_color(theme::text_dim())
                         .child("One channel opens its chat. Several (a, b, c) open a combined chat: all messages in one list, each marked with its channel."),
                 )
@@ -827,7 +832,7 @@ impl Render for ChatDock {
                     .justify_center()
                     .gap_3()
                     .p_6()
-                    .child(div().w_full().text_sm().text_center().text_color(theme::text_muted()).child(format!("{label}'s chat is already open in its own tab.")))
+                    .child(div().w_full().text_size(px(theme::text::LG)).text_center().text_color(theme::text_muted()).child(format!("{label}'s chat is already open in its own tab.")))
                     .child(widgets::button("go-to-tab", "Go to tab", widgets::ButtonStyle::Secondary, cx.listener(move |this, _, _, cx| {
                         this.selected = i + 1;
                         cx.notify();
@@ -845,9 +850,9 @@ impl Render for ChatDock {
                         .child(widgets::ink::off_air(76.))
                         .child(widgets::display_text("The room is quiet.", 18.).text_center().text_color(theme::text_muted()))
                         .child(
-                            widgets::mono(11.)
+                            widgets::mono(theme::text::SM)
                                 .max_w(px(300.))
-                                .line_height(px(16.))
+                                .line_height(px(17.))
                                 .text_center()
                                 .text_color(theme::text_dim())
                                 .child("This tab shows the chat of whatever you watch; use + to drop into any channel's chat."),

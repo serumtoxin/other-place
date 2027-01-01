@@ -229,6 +229,7 @@ struct Item {
     bounds: Bounds<Pixels>,
     kind: ItemKind,
     row: usize,
+    optical_y: Pixels,
 }
 
 pub struct LineLayout {
@@ -244,6 +245,16 @@ impl LineLayout {
     pub fn height(&self) -> Pixels {
         self.size.height
     }
+}
+
+/// Cap-height ratio shared by Menlo and DejaVu Sans Mono. Shifting a shaped
+/// line by this optical offset puts the middle of its capitals on the row's
+/// centre line, the same line that images and badges are centred on.
+const CAP_RATIO: f32 = 0.729;
+
+fn text_optical_offset(line: &ShapedLine) -> Pixels {
+    let cap = px(f32::from(line.font_size) * CAP_RATIO);
+    (cap + line.descent - line.ascent) / 2.
 }
 
 fn epoch() -> Instant {
@@ -465,7 +476,7 @@ impl MessageElement {
             }
             let row_h = row.iter().map(|(_, h)| *h).fold(line_h, |a, b| a.max(b));
             for (mut item, h) in row.drain(..) {
-                item.bounds.origin.y = *y + (row_h - h) / 2.;
+                item.bounds.origin.y = *y + (row_h - h) / 2. + item.optical_y;
                 item.row = rows.len();
                 items.push(item);
             }
@@ -509,12 +520,13 @@ impl MessageElement {
                     let line = shape(window, text, color, bold, scale);
                     let pad = if border.is_some() { px(4.) } else { px(0.) };
                     let w = line.width + pad * 2.;
+                    let optical_y = text_optical_offset(&line);
                     let mut parts = Vec::new();
                     if let Some(c) = border {
-                        parts.push((Item { bounds: Bounds::new(point(px(0.), px(0.)), size(w, line_h)), kind: ItemKind::Border(c), row: 0 }, line_h));
+                        parts.push((Item { bounds: Bounds::new(point(px(0.), px(0.)), size(w, line_h)), kind: ItemKind::Border(c), row: 0, optical_y }, line_h));
                     }
                     let lw = line.width;
-                    parts.push((Item { bounds: Bounds::new(point(pad, px(0.)), size(lw, line_h)), kind: ItemKind::Text { line, hit, glued }, row: 0 }, line_h));
+                    parts.push((Item { bounds: Bounds::new(point(pad, px(0.)), size(lw, line_h)), kind: ItemKind::Text { line, hit, glued }, row: 0, optical_y }, line_h));
                     (parts, w)
                 }
                 Tok::Image { url, overlays, aspect, height, bg, hover } => {
@@ -528,7 +540,7 @@ impl MessageElement {
                         provisional = true;
                     }
                     let w = h * aspect.unwrap_or(1.0);
-                    let item = Item { bounds: Bounds::new(point(px(0.), px(0.)), size(w, h)), kind: ItemKind::Image { url, overlays, bg, hover }, row: 0 };
+                    let item = Item { bounds: Bounds::new(point(px(0.), px(0.)), size(w, h)), kind: ItemKind::Image { url, overlays, bg, hover }, row: 0, optical_y: px(0.) };
                     (vec![(item, h)], w)
                 }
             };
