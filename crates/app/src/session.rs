@@ -118,6 +118,7 @@ fn open_with(cx: &mut App, nav_req: Option<NavRequest>) {
         images::init(cx);
         EmoteStore::init(cx);
         ChatHub::init(cx);
+        crate::chat::live::init(cx);
         AppState::global(cx).update(cx, |s, cx| s.set_background(false, cx));
         cx.global_mut::<Session>().started = true;
     }

@@ -9,6 +9,7 @@ use gpui::{
 use super::{ChatView, Search};
 use crate::chat::hub::ChatHub;
 use crate::chat::line_element::{Hit, MessageElement};
+use crate::chat::live::{LiveState, LiveTracker};
 use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput, text_field};
 use crate::widgets::{Tooltip, icon, icon_button, icon_button_sm, icon_button_sm_tinted, mono};
@@ -103,6 +104,11 @@ impl ChatView {
         }
 
         let connected = ChatHub::global(cx).read(cx).connected;
+        let tracker = LiveTracker::global(cx);
+        let (live_state, live_tip) = {
+            let tracker = tracker.read(cx);
+            (tracker.state(&self.channel), tracker.describe(&self.channels))
+        };
         div()
             .flex()
             .items_center()
@@ -114,21 +120,26 @@ impl ChatView {
             .child(
                 div()
                     .id("chat-status")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
                     .size(px(8.))
                     .rounded_full()
-                    .bg(if connected { theme::success() } else { theme::danger() })
-                    .shadow(vec![gpui::BoxShadow {
-                        color: if connected { theme::success() } else { theme::danger() }.opacity(0.7),
-                        offset: gpui::point(px(0.), px(0.)),
-                        blur_radius: px(6.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .when(!connected && self.replay.is_none(), |d| {
-                        d.cursor_pointer()
-                            .tooltip(|_, cx| Tooltip::view("Not connected — click to reconnect now", cx))
-                            .on_click(|_, _, cx| ChatHub::global(cx).read(cx).reconnect())
-                    }),
+                    .when(live_state == LiveState::Live, |d| {
+                        d.bg(theme::live()).shadow(vec![gpui::BoxShadow {
+                            color: theme::live().opacity(0.7),
+                            offset: gpui::point(px(0.), px(0.)),
+                            blur_radius: px(6.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    })
+                    .when(live_state == LiveState::Offline, |d| d.border(px(1.5)).border_color(theme::text_dim()))
+                    .when(live_state == LiveState::Unknown, |d| {
+                        d.child(div().size(px(5.)).rounded_full().bg(theme::text_dim().opacity(0.5)))
+                    })
+                    .tooltip(move |_, cx| Tooltip::view(live_tip.clone(), cx)),
             )
             .child(
                 mono(11.)
@@ -138,6 +149,17 @@ impl ChatView {
                     .child(if self.replay.is_some() { "replay ·" } else { "chat ·" })
                     .child(div().text_color(theme::text()).child(format!("#{}", self.channel))),
             )
+            .when(!connected, |d| {
+                d.child(
+                    icon_button_sm_tinted(
+                        "chat-reconnect",
+                        "refresh",
+                        theme::danger(),
+                        |_, _, cx| ChatHub::global(cx).read(cx).reconnect(),
+                    )
+                    .tooltip(|_, cx| Tooltip::view("Not connected — click to reconnect now", cx)),
+                )
+            })
             .child(div().flex_1())
             .children(room_flags.into_iter().enumerate().map(|(i, (icon_name, label, desc))| {
                 div()
