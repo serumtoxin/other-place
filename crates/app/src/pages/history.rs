@@ -171,7 +171,7 @@ impl HistoryPage {
                 .hover(|s| s.bg(theme::hover()))
                 .when(roomy, |d| {
                     d.child(
-                        widgets::mono(11.)
+                        widgets::mono(theme::text::SM)
                             .w(px(110.))
                             .flex_none()
                             .text_color(theme::text_dim())
@@ -192,7 +192,7 @@ impl HistoryPage {
                         .when(!e.thumbnail.is_empty() && !ended, |d| d.child(widgets::framed_img(e.thumbnail.clone(), theme::radius_thumb(), theme::border_w())))
                 .when(ended, |d| {
                     d.flex().items_center().justify_center().child(
-                        widgets::mono(10.).text_color(theme::text_dim()).child("off air"),
+                        widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("off air"),
                     )
                 })
                         .when_some(progress, |d, p| {
@@ -216,10 +216,10 @@ impl HistoryPage {
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(if e.title.is_empty() { widgets::fit_name("title", e.channel_name.clone()) } else { widgets::fit_text("title", e.title.clone(), 1) }.text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                        .child(if e.title.is_empty() { widgets::fit_name("title", e.channel_name.clone()) } else { widgets::fit_text("title", e.title.clone(), 1) }.text_size(px(theme::text::LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
                         .child(
                             crate::hover::track(div().id(("history-channel", i)), ("history-channel", i).into())
-                                .text_sm()
+                                .text_size(px(theme::text::LG))
                                 .text_color(theme::text_muted())
                                 .when(crate::hover::is(&("history-channel", i).into()), |d| d.text_color(theme::link()))
                                 .child(widgets::fit_name("channel", e.channel_name.clone()))
@@ -230,7 +230,7 @@ impl HistoryPage {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(theme::text::MD))
                                 .text_color(theme::text_dim())
                                 .child(match (e.kind, e.duration) {
                                     (HistoryKind::Vod, Some(d)) => format!(
@@ -253,11 +253,11 @@ impl HistoryPage {
                                     .items_center()
                                     .gap_2()
                                     .child(widgets::icon("check").size_3p5().text_color(theme::ink(theme::success())))
-                                    .child(div().text_xs().text_color(theme::ink(theme::success())).child(format!("Watched up to {}", widgets::format_duration(until))))
+                                    .child(div().text_size(px(theme::text::MD)).text_color(theme::ink(theme::success())).child(format!("Watched up to {}", widgets::format_duration(until))))
                                     .child(
                                         div()
                                             .id(("resume-mark", i))
-                                            .text_xs()
+                                            .text_size(px(theme::text::MD))
                                             .text_color(theme::link())
                                             .cursor_pointer()
                                             .hover(|s| s.underline())
@@ -269,7 +269,7 @@ impl HistoryPage {
                                     )
                                     .child(
                                         crate::hover::track(div().id(("clear-mark", i)), ("clear-mark", i).into())
-                                            .text_xs()
+                                            .text_size(px(theme::text::MD))
                                             .text_color(theme::text_dim())
                                             .cursor_pointer()
                                             .when(crate::hover::is(&("clear-mark", i).into()), |d| d.text_color(theme::ink(theme::danger())))
@@ -434,8 +434,8 @@ impl HistoryPage {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_1()
-                                .child(widgets::fit_text("title", if b.title.is_empty() { format!("VOD {}", b.vod_id) } else { b.title.clone() }, 1).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
-                                .child(widgets::fit_text_as("saved", format!("{} · saved {}", widgets::shorten_name(&b.channel_name), widgets::relative_from_unix(b.created_at)), format!("{} · saved {}", b.channel_name, widgets::relative_from_unix(b.created_at))).text_xs().text_color(theme::text_muted()))
+                                .child(widgets::fit_text("title", if b.title.is_empty() { format!("VOD {}", b.vod_id) } else { b.title.clone() }, 1).text_size(px(theme::text::LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                                .child(widgets::fit_text_as("saved", format!("{} · saved {}", widgets::shorten_name(&b.channel_name), widgets::relative_from_unix(b.created_at)), format!("{} · saved {}", b.channel_name, widgets::relative_from_unix(b.created_at))).text_size(px(theme::text::MD)).text_color(theme::text_muted()))
                                 .when(!b.note.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -443,7 +443,7 @@ impl HistoryPage {
                                             .py_1()
                                             .rounded(theme::radius_sm())
                                             .bg(theme::hover())
-                                            .text_sm()
+                                            .text_size(px(theme::text::LG))
                                             .text_color(theme::text())
                                             .child(b.note.clone()),
                                     )
@@ -510,22 +510,22 @@ impl HistoryPage {
                                         .child(
                                             div()
                                                 .font_weight(FontWeight::BOLD)
-                                                .text_sm()
+                                                .text_size(px(theme::text::LG))
                                                 .text_color(theme::username_color(b.color.as_deref(), &b.login))
                                                 .child(b.display_name.clone()),
                                         )
                                         .child(
                                             crate::hover::track(div().id(("snippet-channel", i)), ("snippet-channel", i).into())
-                                                .text_xs()
+                                                .text_size(px(theme::text::MD))
                                                 .text_color(theme::text_muted())
                                                 .cursor_pointer()
                                                 .when(crate::hover::is(&("snippet-channel", i).into()), |d| d.text_color(theme::link()))
                                                 .child(widgets::fit_text_as("snippet-in", format!("in #{}", widgets::shorten_name(&b.channel)), format!("in #{}", b.channel)))
                                                 .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(channel.clone()))),
                                         )
-                                        .child(div().text_xs().text_color(theme::text_dim()).child(sent)),
+                                        .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(sent)),
                                 )
-                                .child(div().text_sm().text_color(theme::text()).child(b.text.clone())),
+                                .child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child(b.text.clone())),
                         )
                         .child(widgets::icon_button(("copy-snippet", i), "note", move |_, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
@@ -566,9 +566,9 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
             .flex_col()
             .gap_0p5()
             .min_w_0()
-            .child(widgets::mono(9.5).text_color(theme::text_dim()).child(label.to_string()))
+            .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child(label.to_string()))
             .child(
-                widgets::mono(12.)
+                widgets::mono(theme::text::MD)
                     .when_some(max_w, |d, w| d.max_w(px(w)))
                     .text_color(color)
                     .child(widgets::fit_quiet(value)),
@@ -589,8 +589,8 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
                 .flex_col()
                 .flex_none()
                 .gap_0p5()
-                .child(widgets::mono(9.5).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
-                .child(widgets::mono(11.).text_color(theme::text_muted()).child(format!("NO. {:04}", entries.len()))),
+                .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("RECEIPT · 7 DAYS"))
+                .child(widgets::mono(theme::text::SM).text_color(theme::text_muted()).child(format!("NO. {:04}", entries.len()))),
         )
         .child(cell("visits", week.len().to_string(), theme::accent_ink(), None))
         .child(cell("live", count(HistoryKind::Stream).to_string(), theme::text(), None))
