@@ -95,6 +95,8 @@ pub struct Palette {
     pub live: Hsla,
     pub success: Hsla,
     pub danger: Hsla,
+    pub alarm_bright: Hsla,
+    pub alarm_dim: Hsla,
     pub mention_bg: Hsla,
     pub highlight_bg: Hsla,
     pub alt_row: Hsla,
@@ -209,6 +211,8 @@ fn video_palette(pal: &Palette) -> Palette {
         live: pal.live,
         success: pal.success,
         danger: pal.danger,
+        alarm_bright: pal.alarm_bright,
+        alarm_dim: pal.alarm_dim,
         mention_bg: pal.mention_bg,
         highlight_bg: pal.highlight_bg,
         alt_row: pal.alt_row,
@@ -236,10 +240,22 @@ macro_rules! color_fns {
 }
 color_fns!(
     bg, surface, surface_2, surface_3, well, hover, border, text, text_muted, text_dim, accent,
-    accent_hover, accent_soft, on_accent, secondary, marker, on_marker, live, success, danger, mention_bg,
+    accent_hover, accent_soft, on_accent, secondary, marker, on_marker, live, success, danger, alarm_bright, alarm_dim, mention_bg,
     highlight_bg, alt_row, overlay, scrim, scrim_strong, media_bg, on_media, video_bg,
     hud_scrim_top, hud_scrim_bottom, hud_scrim_end, on_tag, shadow,
 );
+
+/// Soft yellow halo around the disconnect alarm's bright flash.
+pub fn alarm_glow() -> Vec<BoxShadow> {
+    let light = is_light();
+    vec![BoxShadow {
+        color: alarm_bright().opacity(if light { 0.9 } else { 0.75 }),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(if light { 5. } else { 6. }),
+        spread_radius: px(if light { 0.5 } else { 0. }),
+        inset: false,
+    }]
+}
 
 /// Top-down video HUD gradient scrim (dark at top edge fading to transparent).
 pub fn hud_gradient_top() -> Background {
@@ -570,6 +586,29 @@ mod tests {
         };
         let (a, b) = (lum(a), lum(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn disconnect_alarm_stays_yellow_and_flashes() {
+        for scheme in [Scheme::Light, Scheme::Dark, Scheme::Oled] {
+            set_theme("ink", scheme);
+            let (bright, dim) = (alarm_bright(), alarm_dim());
+            assert!(bright.is_opaque() && dim.is_opaque());
+            for (state, ink) in [("bright", bright), ("dim", dim)] {
+                let hue = ink.h * 360.;
+                assert!((42.0..=60.0).contains(&hue), "{scheme:?}: alarm {state} hue {hue:.1} is not yellow");
+                assert!(ink.s >= 0.65, "{scheme:?}: alarm {state} saturation {:.2} is too pale", ink.s);
+            }
+            let dim_on_bg = contrast(dim, bg());
+            assert!(dim_on_bg >= 3.0, "{scheme:?}: alarm dim on bg is only {dim_on_bg:.2}");
+            let bright_on_bg = contrast(bright, bg());
+            let bright_min = if scheme == Scheme::Light { 1.5 } else { 5.0 };
+            assert!(bright_on_bg >= bright_min, "{scheme:?}: alarm bright on bg is only {bright_on_bg:.2}");
+            let flash = contrast(bright, dim);
+            assert!(flash > 1.8, "{scheme:?}: alarm flash differs by only {flash:.2}");
+            let hue_gap = (bright.h - live().h).abs() * 360.;
+            assert!(hue_gap > 25.0, "{scheme:?}: alarm yellow is too close to live red ({hue_gap:.1} deg)");
+        }
     }
 
     #[test]

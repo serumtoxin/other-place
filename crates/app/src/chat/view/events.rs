@@ -21,6 +21,7 @@ impl ChatView {
                 break;
             }
         });
+        self.stop_disconnect_blink();
         self.replay = Some(Replay {
             player,
             video_id,
@@ -385,9 +386,13 @@ impl ChatView {
                     let line = message::system_line(&self.channel, "Lost connection to chat. Reconnecting…");
                     self.push_line(line, cx);
                 }
+                if self.replay.is_none() {
+                    self.start_disconnect_blink(cx);
+                }
                 cx.notify();
             }
             ChatEvent::Connected => {
+                self.stop_disconnect_blink();
                 if std::mem::take(&mut self.connection_lost) {
                     let line = message::system_line(&self.channel, "Reconnected to chat.");
                     self.push_line(line, cx);

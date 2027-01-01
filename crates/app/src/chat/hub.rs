@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui::{App, AppContext, AsyncApp, Entity, EventEmitter, Global, WeakEntity};
@@ -7,10 +8,15 @@ use twitch::chat::{ChatAuth, ChatClient, ChatEvent};
 use crate::runtime;
 use crate::state::{AppState, StateEvent};
 
+/// How long the very first chat connection may take before the header alarm starts.
+pub const CONNECT_GRACE: Duration = Duration::from_secs(2);
+
 pub struct ChatHub {
     client: ChatClient,
     joined: HashMap<String, usize>,
     pub connected: bool,
+    connecting: bool,
+    started: Instant,
 }
 
 impl EventEmitter<ChatEvent> for ChatHub {}
@@ -31,8 +37,14 @@ impl ChatHub {
                 while let Some(ev) = rx.next().await {
                     let ok = this.update(cx, |this, cx| {
                         match &ev {
-                            ChatEvent::Connected => this.connected = true,
-                            ChatEvent::Disconnected(_) => this.connected = false,
+                            ChatEvent::Connected => {
+                                this.connected = true;
+                                this.connecting = false;
+                            }
+                            ChatEvent::Disconnected(_) => {
+                                this.connected = false;
+                                this.connecting = false;
+                            }
                             ChatEvent::AuthFailed => {
                                 cx.emit(ChatEvent::Notice {
                                     channel: None,
@@ -57,7 +69,7 @@ impl ChatHub {
                 }
             })
             .detach();
-            ChatHub { client, joined: HashMap::new(), connected: false }
+            ChatHub { client, joined: HashMap::new(), connected: false, connecting: true, started: Instant::now() }
         });
         cx.set_global(GlobalChatHub(hub.clone()));
         hub
@@ -65,6 +77,11 @@ impl ChatHub {
 
     pub fn global(cx: &App) -> Entity<ChatHub> {
         cx.global::<GlobalChatHub>().0.clone()
+    }
+
+    /// Time left before a pending first connection should start the disconnect alarm.
+    pub fn connect_grace_left(&self) -> Option<Duration> {
+        self.connecting.then(|| CONNECT_GRACE.checked_sub(self.started.elapsed())).flatten()
     }
 
     pub fn try_global(cx: &App) -> Option<Entity<ChatHub>> {

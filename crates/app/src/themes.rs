@@ -35,6 +35,8 @@ struct Base {
     live: Hsla,
     success: Hsla,
     danger: Hsla,
+    alarm_bright: Hsla,
+    alarm_dim: Hsla,
     shadow: Hsla,
     dots: Hsla,
 }
@@ -62,6 +64,8 @@ fn build(b: Base) -> Palette {
         live: b.live,
         success: b.success,
         danger: b.danger,
+        alarm_bright: b.alarm_bright,
+        alarm_dim: b.alarm_dim,
         mention_bg: b.marker.opacity(mention),
         highlight_bg: b.secondary.opacity(highlight),
         alt_row: b.text.opacity(alt),
@@ -149,6 +153,8 @@ pub(crate) fn ink_paper() -> Palette {
         live: c(0xc63d1c),
         success: c(0x485e2b),
         danger: c(0xab3418),
+        alarm_bright: c(0xd4aa00),
+        alarm_dim: c(0x6f570c),
         shadow: c(0xd5cebf),
         dots: ca(0x1c1b19ff),
     })
@@ -175,6 +181,8 @@ fn ink_night() -> Palette {
         live: c(0xe8603c),
         success: c(0x8fa58a),
         danger: c(0xe8603c),
+        alarm_bright: c(0xffd633),
+        alarm_dim: c(0x816a0e),
         shadow: c(0x000000),
         dots: ca(0xe6dfcfff),
     })

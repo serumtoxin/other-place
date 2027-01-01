@@ -134,6 +134,9 @@ pub struct ChatView {
     replay: Option<Replay>,
     gift_groups: std::collections::HashMap<String, Rc<ChatLine>>,
     connection_lost: bool,
+    disconnect_blink: Option<gpui::Task<()>>,
+    disconnect_grace: Option<gpui::Task<()>>,
+    disconnect_bright: bool,
     pin: Option<Pin>,
     pin_dismissed: Option<String>,
     pin_expanded: bool,
@@ -268,6 +271,9 @@ impl ChatView {
             replay: None,
             gift_groups: Default::default(),
             connection_lost: false,
+            disconnect_blink: None,
+            disconnect_grace: None,
+            disconnect_bright: true,
             pin: None,
             pin_dismissed: None,
             pin_expanded: false,
@@ -279,6 +285,12 @@ impl ChatView {
         view.list.set_scroll_handler(move |_, _, cx| {
             weak.update(cx, |this, cx| this.on_scrolled(cx)).ok();
         });
+        if live && !hub.read(cx).connected {
+            match hub.read(cx).connect_grace_left() {
+                Some(left) => view.wait_out_connect_grace(left, cx),
+                None => view.start_disconnect_blink(cx),
+            }
+        }
         if let Some(room) = room_id {
             view.set_room(room, cx);
         }
