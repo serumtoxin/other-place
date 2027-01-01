@@ -1,6 +1,6 @@
 use gpui::{
     AppContext, AsyncApp, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, ScrollHandle, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window,
+    ParentElement, Render, ScrollHandle, Stateful, Styled, Subscription, Task, WeakEntity, Window,
     div, prelude::*, px,
 };
 use twitch::gql::{Game, StreamCard};
@@ -12,7 +12,7 @@ use crate::search::{self, LoadPhase, SearchOutcome, SearchStatus};
 use crate::state::AppState;
 use crate::theme;
 use crate::userdata::HistoryKind;
-use crate::widgets::input::{InputEvent, TextInput};
+use crate::widgets::input::{InputEvent, TextInput, search_field};
 use crate::widgets::{self, ButtonStyle};
 
 pub fn watch_info(s: &StreamCard) -> WatchInfo {
@@ -222,40 +222,18 @@ impl BrowsePage {
             },
             LoadPhase::Ready => None,
         };
-        let focused = self.search.read(cx).is_focused(window);
         div()
             .flex()
             .flex_col()
             .gap_6()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .w(px(cards::fit_column(360.)))
-                    .px_3()
-                    .h(px(34.))
-                    .rounded_full()
-                    .bg(theme::well())
-                    .when(focused, |d| d.shadow(theme::focus_ring()))
-                    .child(widgets::icon("search").size(px(13.)).text_color(theme::text_dim()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_family(theme::mono_font())
-                            .text_size(px(12.5))
-                            .text_color(theme::text())
-                            .child(self.search.clone()),
-                    ),
-            )
+            .child(search_field(&self.search, window, cx).w(px(cards::fit_column(360.))))
             .when_some(note, |d, n| {
                 let mut row = div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .min_h(px(24.))
-                    .child(widgets::mono(12.).text_color(theme::text_dim()).child(n));
+                    .min_h(px(theme::spacing::CONTROL_SM_H))
+                    .child(widgets::mono(theme::text::MD).text_color(theme::text_dim()).child(n));
                 if load_failed {
                     row = row.child(widgets::button("categories-load-retry", "try again", ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
                         this.load_games(cx);
@@ -294,22 +272,12 @@ impl BrowsePage {
         };
         let title_size = cards::heading_size(46.).min((cw * 0.26).max(18.));
         let app_state = self.app_state.clone();
-        let refresh = widgets::mono(12.)
-            .id("refresh-browse")
-            .flex()
-            .items_center()
-            .px(px(8.))
-            .py(px(4.))
-            .mx(px(-8.))
-            .rounded_full()
-            .cursor_pointer()
-            .text_color(theme::text_muted())
-            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-            .child("↻ refresh")
-            .on_click(move |_, _, cx| {
-                app_state.update(cx, |s, cx| s.refresh_popular(cx));
-                crate::images::refresh_live_previews(cx);
-            });
+        let refresh = widgets::button("refresh-browse", "↻ refresh", ButtonStyle::Plain, move |_, _, cx| {
+            app_state.update(cx, |s, cx| s.refresh_popular(cx));
+            crate::images::refresh_live_previews(cx);
+        })
+        .text_color(theme::text_muted())
+        .ml(px(-10.));
         let narrow = cw < 240.;
         let switch = switch.when(narrow, |d| d.w_full());
         let header = div()
@@ -344,7 +312,7 @@ impl BrowsePage {
                     .gap_y_2()
                     .when(narrow, |d| d.w_full())
                     .child(
-                        widgets::mono(if narrow { 11.5 } else { 12.5 })
+                        widgets::mono(theme::text::MD)
                             .when(narrow, |d| d.w_full())
                             .text_color(theme::text_muted())
                             .child(subtitle),
@@ -444,7 +412,7 @@ impl Render for BrowsePage {
                         .flex_col()
                         .gap_3()
                         .child(widgets::display_text("Categories", cards::heading_size(46.)).text_color(theme::text()))
-                        .child(widgets::mono(12.5).text_color(theme::text_muted()).child(subtitle))
+                        .child(widgets::mono(theme::text::MD).text_color(theme::text_muted()).child(subtitle))
                         .child(div().flex().pt_2().child(switch)),
                 )
                 .child(self.categories(window, cx));
@@ -554,7 +522,7 @@ impl Render for CategoryPage {
                     .child(widgets::page_title(self.name.clone()))
                     .when_some(self.game.as_ref(), |d, g| {
                         let figures = format!("{} rooms open · {} people hanging out", self.streams.len(), widgets::format_count(g.viewers));
-                        d.child(widgets::mono(12.).min_h(px(22.)).text_color(theme::text_muted()).child(figures))
+                        d.child(widgets::mono(theme::text::MD).min_h(px(theme::spacing::CONTROL_SM_H)).text_color(theme::text_muted()).child(figures))
                     }),
             )
             .child({
