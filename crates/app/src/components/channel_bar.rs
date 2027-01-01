@@ -13,7 +13,6 @@ pub struct ChannelInfo {
     pub login: String,
     pub display_name: String,
     pub avatar: String,
-    pub avatar_size: Pixels,
     pub is_live: bool,
     pub partner: bool,
     pub following: bool,
@@ -40,7 +39,7 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_4()
+        .gap_3()
         .flex_1()
         .min_w(px(240.))
         .child(
@@ -48,7 +47,7 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
                 .id(ElementId::Name(SharedString::from(format!("{prefix}-avatar"))))
                 .flex_none()
                 .cursor_pointer()
-                .child(widgets::live_avatar(info.avatar.clone(), info.avatar_size, info.is_live))
+                .child(widgets::live_avatar(info.avatar.clone(), px(36.), info.is_live))
                 .on_click(open_profile.clone()),
         )
         .child(
@@ -87,14 +86,14 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
                         })
                         .when_some(info.kind_label, |d, k| d.child(widgets::pill(k, theme::surface_3()))),
                 )
-                .child(widgets::fit_text("title", info.title.clone(), 1).text_sm().text_color(theme::text()))
+                .child(widgets::fit_text("title", info.title.clone(), 1).text_size(px(theme::text::LG)).text_color(theme::text()))
                 .when(!game.is_empty() || !tags.is_empty(), |d| {
                     let g = game.clone();
                     d.child(
                         div()
                             .flex()
                             .gap_1()
-                            .h(px(20.))
+                            .h(px(theme::spacing::CONTROL_SM_H))
                             .overflow_hidden()
                             .when(!game.is_empty(), |d| {
                                 d.child(
@@ -150,6 +149,7 @@ pub fn channel_info_bar(
         .flex_none()
         .flex_wrap()
         .items_center()
+        .justify_end()
         .gap_x_4()
         .gap_y_2()
         .px_4()
@@ -173,8 +173,9 @@ pub fn channel_info_bar(
     bar.child(channel_identity(&info)).child(
         div()
             .flex()
+            .flex_none()
             .flex_wrap()
-            .min_w_0()
+            .max_w_full()
             .items_center()
             .gap_x_4()
             .gap_y_2()

@@ -162,10 +162,10 @@ impl WatchPage {
             );
         }
         let after_bell = vec![
-            widgets::button(
+            widgets::toggle_button(
                 "about-toggle",
                 "About",
-                if about_open { widgets::ButtonStyle::Primary } else { widgets::ButtonStyle::Secondary },
+                about_open,
                 cx.listener(|this, _, _, cx| {
                     this.about_open = !this.about_open;
                     cx.notify();
@@ -197,7 +197,6 @@ impl WatchPage {
                     login,
                     display_name: info.channel_name,
                     avatar,
-                    avatar_size: px(if vertical { 40. } else { 52. }),
                     is_live: is_live && stream.is_some(),
                     partner,
                     following,
@@ -243,7 +242,7 @@ impl WatchPage {
                 .border_t(theme::border_px())
                 .border_color(theme::border())
                 .child(widgets::section_title("About"))
-                .child(div().max_w(px(760.)).text_sm().text_color(theme::text()).child(bio))
+                .child(div().max_w(px(760.)).text_size(px(theme::text::LG)).text_color(theme::text()).child(bio))
                 .when(!active.links.is_empty(), |d| d.child(cards::social_links("watch-link", &active.links)))
                 .into_any_element(),
         )
@@ -314,8 +313,8 @@ impl WatchPage {
             .flex_col()
             .gap_2()
             .child(widgets::section_title(title))
-            .child(text_field(&input, window, cx).h(px(32.)).px_3())
-            .child(div().text_xs().text_color(theme::text_dim()).child(hint))
+            .child(text_field(&input, window, cx))
+            .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(hint))
             .when_some(notice, |d, text| {
                 d.child(
                     div()
@@ -323,7 +322,7 @@ impl WatchPage {
                         .flex_col()
                         .items_start()
                         .gap_2()
-                        .child(div().text_xs().text_color(theme::text_dim()).child(text))
+                        .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(text))
                         .when(status == SearchStatus::Failed, |d| {
                             d.child(widgets::button("watch-add-search-retry", "try again", widgets::ButtonStyle::Secondary, retry))
                         }),
@@ -336,14 +335,15 @@ impl WatchPage {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .p_1()
+                    .px_2()
+                    .py_1()
                     .rounded(theme::radius_sm())
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::hover()))
                     .child(widgets::avatar(avatar, px(24.)))
-                    .child(widgets::fit_name("pick-name", name).flex_1().min_w_0().text_sm().text_color(theme::text()))
+                    .child(widgets::fit_name("pick-name", name).flex_1().min_w_0().text_size(px(theme::text::LG)).text_color(theme::text()))
                     .child(
-                        widgets::mono(11.)
+                        widgets::mono(theme::text::SM)
                             .text_color(theme::readable_on(theme::live(), theme::surface_2(), 4.5))
                             .child(widgets::format_count(viewers)),
                     )

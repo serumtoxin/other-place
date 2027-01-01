@@ -178,7 +178,7 @@ impl TvPage {
                     ..WatchInfo::live(&s.login)
                 };
                 let after = vec![
-                    widgets::button("tv-profile", "Channel", widgets::ButtonStyle::Secondary, move |_, _, cx| {
+                    widgets::button("tv-profile", "Channel", widgets::ButtonStyle::Plain, move |_, _, cx| {
                         nav::navigate(cx, NavRequest::Profile(login.clone()))
                     })
                     .into_any_element(),
@@ -192,7 +192,6 @@ impl TvPage {
                     login: s.login,
                     display_name: s.display_name,
                     avatar: s.avatar,
-                    avatar_size: px(46.),
                     is_live: true,
                     partner: false,
                     following: false,
