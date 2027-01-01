@@ -38,6 +38,7 @@ const REFILL_COOLDOWN: Duration = Duration::from_secs(5);
 
 pub enum TvEvent {
     LayoutChanged,
+    ReturnedFromPip,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -200,6 +201,15 @@ impl TvPage {
         self.pip.is_some()
     }
 
+    pub fn focus_player(&self, window: &mut Window, cx: &mut gpui::App) {
+        let focus = self.player.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    pub fn pip_player_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        self.pip.is_some().then(|| self.player.read(cx).focus_handle(cx))
+    }
+
     fn on_player_event(&mut self, ev: &PlayerEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             PlayerEvent::ToggleFullscreen if self.pip.is_some() => self.exit_pip(cx),
@@ -343,6 +353,7 @@ impl TvPage {
             if !self.on_page {
                 nav::navigate(cx, NavRequest::Tv);
             }
+            cx.emit(TvEvent::ReturnedFromPip);
             cx.notify();
         }
     }
@@ -353,6 +364,7 @@ impl TvPage {
             if !self.on_page {
                 self.stop(cx);
             }
+            cx.emit(TvEvent::ReturnedFromPip);
             cx.notify();
         }
     }
