@@ -134,6 +134,12 @@ impl Root {
             .detach();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         cx.observe_window_bounds(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |_, window, _| {
+            if window.is_window_active() {
+                crate::updates::window_active();
+            }
+        })
+        .detach();
         crate::chat::dock::init(window, cx);
         let watch = cx.new(|cx| WatchPage::new(window, cx));
         cx.observe(&AppState::global(cx), |_, _, cx| cx.notify()).detach();

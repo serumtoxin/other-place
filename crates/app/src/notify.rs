@@ -161,9 +161,9 @@ impl Notifier {
         cx.notify();
     }
 
-    pub fn update_available(&mut self, update: crate::updates::AvailableUpdate, cx: &mut Context<Self>) {
+    pub fn update_available(&mut self, update: crate::updates::AvailableUpdate, cx: &mut Context<Self>) -> bool {
         if self.toasts.iter().any(|t| matches!(t.target, Target::Updating)) {
-            return;
+            return false;
         }
         self.toasts.retain(|t| {
             !matches!(t.target, Target::UpdateAvailable(_) | Target::UpdateFailed(_))
@@ -174,6 +174,7 @@ impl Notifier {
         let body = update.prompt_body();
         self.toasts.push(Toast { id, target: Target::UpdateAvailable(update), avatar: None, title, body });
         cx.notify();
+        true
     }
 
     pub fn set_update_progress(&mut self, id: u64, title: String, body: String, cx: &mut Context<Self>) {
