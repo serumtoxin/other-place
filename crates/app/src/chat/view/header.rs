@@ -232,8 +232,8 @@ impl ChatView {
         let weak = cx.entity().downgrade();
         let on_hit: Rc<dyn Fn(Hit, &mut Window, &mut App)> = Rc::new(move |hit, window, cx| {
             weak.update(cx, |this, cx| match hit {
-                Hit::Name { user_id, login, display_name } => this.open_user_card(user_id, login, display_name, window, cx),
-                Hit::Mention(login) => this.open_user_card(String::new(), login.clone(), login, window, cx),
+                Hit::Name { user_id, login, display_name, channel } => this.open_user_card(user_id, login, display_name, channel, window, cx),
+                Hit::Mention { login, channel } => this.open_user_card(String::new(), login.clone(), login, channel, window, cx),
                 Hit::Link(url) => cx.open_url(&url),
                 _ => {}
             })

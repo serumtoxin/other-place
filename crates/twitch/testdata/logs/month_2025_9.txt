@@ -1,0 +1,1 @@
+@tmi-sent-ts=1757000000000;id=msg-sep-1;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=;msg-id=subgift;system-msg=Alice\sgifted\sa\sTier\s1\ssub\sto\sBob! :tmi.twitch.tv USERNOTICE #testchan

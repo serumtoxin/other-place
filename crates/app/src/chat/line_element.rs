@@ -34,8 +34,8 @@ pub struct LineStyle {
 
 #[derive(Clone, Debug)]
 pub enum Hit {
-    Name { user_id: String, login: String, display_name: String },
-    Mention(String),
+    Name { user_id: String, login: String, display_name: String, channel: String },
+    Mention { login: String, channel: String },
     Link(String),
     ToggleGift(String),
     Thread(usize),
@@ -403,7 +403,7 @@ impl MessageElement {
             color: fade(name_color),
             bold: true,
             scale: 1.0,
-            hit: Some(Hit::Name { user_id: msg.user_id.clone(), login: msg.login.clone(), display_name: msg.display_name.clone() }),
+            hit: Some(Hit::Name { user_id: msg.user_id.clone(), login: msg.login.clone(), display_name: msg.display_name.clone(), channel: msg.channel.clone() }),
             border: self.tag.filter(|_| s.mark_style.name_border).map(|t| theme::tag_color(t).into()),
         });
         let body_color = if action { fade(theme::readable_on(line.name_color, mark_bg, 4.5)) } else { text_color };
@@ -427,7 +427,7 @@ impl MessageElement {
                 }
                 Fragment::Mention(m) => {
                     let login = m.trim_start_matches('@').trim_end_matches([',', '.', ':', '!', '?']).to_lowercase();
-                    toks.push(Tok::Text { text: m.clone(), color: body_color, bold: true, scale: 1.0, hit: Some(Hit::Mention(login)), border: None });
+                    toks.push(Tok::Text { text: m.clone(), color: body_color, bold: true, scale: 1.0, hit: Some(Hit::Mention { login, channel: msg.channel.clone() }), border: None });
                 }
                 Fragment::Link(u) => {
                     let target = if u.starts_with("http") { u.to_string() } else { format!("https://{u}") };

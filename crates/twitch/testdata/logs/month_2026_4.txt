@@ -1,0 +1,4 @@
+@tmi-sent-ts=1777241464448;id=msg-apr-4;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=; :alice!alice@alice.tmi.twitch.tv PRIVMSG #testchan :fourth line
+@tmi-sent-ts=1777241426296;id=msg-apr-3;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=; :alice!alice@alice.tmi.twitch.tv PRIVMSG #testchan :third line
+@tmi-sent-ts=1777241402009;id=msg-apr-2;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=; :alice!alice@alice.tmi.twitch.tv PRIVMSG #testchan :second line
+:tmi.twitch.tv CLEARCHAT #testchan :alice

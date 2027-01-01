@@ -1,0 +1,2 @@
+@tmi-sent-ts=1791059143013;id=msg-oct-1;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=; :alice!alice@alice.tmi.twitch.tv PRIVMSG #testchan :newer one
+@tmi-sent-ts=1791059127384;id=msg-oct-2;room-id=1001;user-id=42;login=alice;display-name=Alice;badges=;color=#1E90FF;emotes=; :alice!alice@alice.tmi.twitch.tv PRIVMSG #testchan :newer two
