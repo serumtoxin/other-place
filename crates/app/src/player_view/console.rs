@@ -285,7 +285,8 @@ impl ConsoleView {
                     Select::new("speed", speeds, current, move |v, _, _| {
                         player.set_speed(v.parse().unwrap_or(1.0));
                     })
-                    .compact(),
+                    .compact()
+                    .quiet(),
                 )
             })
             .children(components::quality_select(&s.qualities, current_q, move |q, _, cx| {
