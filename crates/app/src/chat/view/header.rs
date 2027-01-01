@@ -1,8 +1,9 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Focusable, InteractiveElement, IntoElement,
-    ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, AppContext, AsyncApp, Context, Focusable, InteractiveElement, IntoElement,
+    ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
     prelude::*, px,
 };
 
@@ -14,7 +15,38 @@ use crate::theme;
 use crate::widgets::input::{InputEvent, TextInput, text_field};
 use crate::widgets::{Tooltip, icon, icon_button, icon_button_sm, icon_button_sm_tinted, mono};
 
+const RECONNECT_BLINK: Duration = Duration::from_millis(500);
+
 impl ChatView {
+    pub(super) fn start_reconnect_blink(&mut self, cx: &mut Context<Self>) {
+        if self.reconnect_blink.is_some() {
+            return;
+        }
+        self.reconnect_bright = true;
+        self.reconnect_blink = Some(cx.spawn(async move |this: WeakEntity<ChatView>, cx: &mut AsyncApp| loop {
+            cx.background_executor().timer(RECONNECT_BLINK).await;
+            let alive = this.update(cx, |this, cx| {
+                if cx.reduce_motion() {
+                    if !this.reconnect_bright {
+                        this.reconnect_bright = true;
+                        cx.notify();
+                    }
+                } else {
+                    this.reconnect_bright = !this.reconnect_bright;
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        }));
+    }
+
+    pub(super) fn stop_reconnect_blink(&mut self) {
+        self.reconnect_blink = None;
+        self.reconnect_bright = true;
+    }
+
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = &self.search {
             let fh = s.input.focus_handle(cx);
@@ -104,6 +136,13 @@ impl ChatView {
         }
 
         let connected = ChatHub::global(cx).read(cx).connected;
+        let blinking = !connected && !cx.reduce_motion();
+        let bright = blinking && self.reconnect_bright;
+        let reconnect_color = if blinking {
+            if bright { theme::reconnect_bright() } else { theme::reconnect_dim() }
+        } else {
+            theme::danger()
+        };
         let tracker = LiveTracker::global(cx);
         let (live_state, live_tip) = {
             let tracker = tracker.read(cx);
@@ -154,9 +193,10 @@ impl ChatView {
                     icon_button_sm_tinted(
                         "chat-reconnect",
                         "refresh",
-                        theme::danger(),
+                        reconnect_color,
                         |_, _, cx| ChatHub::global(cx).read(cx).reconnect(),
                     )
+                    .when(bright, |b| b.shadow(theme::reconnect_glow()))
                     .tooltip(|_, cx| Tooltip::view("Not connected — click to reconnect now", cx)),
                 )
             })

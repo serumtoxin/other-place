@@ -241,6 +241,29 @@ color_fns!(
     hud_scrim_top, hud_scrim_bottom, hud_scrim_end, on_tag, shadow,
 );
 
+/// Bright flash of the reconnect alarm: a hotter, more vivid red than `danger`.
+pub fn reconnect_bright() -> Hsla {
+    let d = danger();
+    Hsla { s: (d.s + 0.17).min(1.), l: (d.l * 1.25).min(0.64), ..d }
+}
+
+/// Dim beat of the reconnect alarm: still solid red, never gone.
+pub fn reconnect_dim() -> Hsla {
+    let d = danger();
+    Hsla { s: d.s * 0.92, l: d.l * 0.78, ..d }
+}
+
+/// Soft red halo around the bright flash.
+pub fn reconnect_glow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: reconnect_bright().opacity(if is_light() { 0.5 } else { 0.65 }),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(9.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 /// Top-down video HUD gradient scrim (dark at top edge fading to transparent).
 pub fn hud_gradient_top() -> Background {
     gpui::linear_gradient(
@@ -570,6 +593,21 @@ mod tests {
         };
         let (a, b) = (lum(a), lum(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn reconnect_alarm_stays_readable_and_flashes() {
+        for scheme in [Scheme::Light, Scheme::Dark, Scheme::Oled] {
+            set_theme("ink", scheme);
+            let (bright, dim) = (reconnect_bright(), reconnect_dim());
+            assert!(bright.is_opaque() && dim.is_opaque());
+            for (state, ink) in [("bright", bright), ("dim", dim)] {
+                let ratio = contrast(ink, bg());
+                assert!(ratio >= 3.0, "{scheme:?}: reconnect {state} on bg is only {ratio:.2}");
+            }
+            let flash = contrast(bright, dim);
+            assert!(flash > 1.5, "{scheme:?}: reconnect flash differs by only {flash:.2}");
+        }
     }
 
     #[test]

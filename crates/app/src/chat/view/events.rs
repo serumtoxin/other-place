@@ -385,9 +385,11 @@ impl ChatView {
                     let line = message::system_line(&self.channel, "Lost connection to chat. Reconnecting…");
                     self.push_line(line, cx);
                 }
+                self.start_reconnect_blink(cx);
                 cx.notify();
             }
             ChatEvent::Connected => {
+                self.stop_reconnect_blink();
                 if std::mem::take(&mut self.connection_lost) {
                     let line = message::system_line(&self.channel, "Reconnected to chat.");
                     self.push_line(line, cx);
