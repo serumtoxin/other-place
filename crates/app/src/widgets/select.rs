@@ -115,7 +115,7 @@ impl RenderOnce for Select {
                         d.gap_1()
                             .font_family(theme::mono_font())
                             .font_weight(FontWeight::BOLD)
-                            .text_size(px(11.))
+                            .text_size(px(theme::text::SM))
                             .bg(if is_open { theme::marker() } else { gpui::transparent_black() })
                             .when(!is_open, |d| d.hover(|s| s.bg(theme::hover())))
                     })

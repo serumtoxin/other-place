@@ -380,7 +380,7 @@ impl Sidebar {
                         .id("collapse")
                         .flex()
                         .items_center()
-                        .h(px(34.))
+                        .h(px(theme::spacing::CONTROL_H))
                         .mx(px(6.))
                         .px(px(6.))
                         .cursor_pointer()

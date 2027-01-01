@@ -365,7 +365,7 @@ pub fn color_mode_card(
         .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
         .child(preview)
         .child(
-            mono(11.)
+            mono(theme::text::SM)
                 .flex()
                 .items_center()
                 .gap_1p5()

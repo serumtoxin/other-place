@@ -119,7 +119,7 @@ impl RenderOnce for Slider {
                         .rounded_full()
                         .bg(theme::marker())
                         .font_family(theme::mono_font())
-                        .text_size(px(11.))
+                        .text_size(px(theme::text::SM))
                         .text_color(theme::on_marker())
                         .child(text),
                 ),

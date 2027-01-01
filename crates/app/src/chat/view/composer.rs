@@ -379,7 +379,7 @@ impl ChatView {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(40.))
+            .h(px(theme::spacing::CHAT_HEADER_H))
             .px_3()
             .child(widgets::section_title("Chat replay"))
             .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child("synced to the video"))

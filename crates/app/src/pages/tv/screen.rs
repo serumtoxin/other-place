@@ -107,7 +107,7 @@ impl TvPage {
                             ),
                     )
                     .child(
-                        widgets::mono(12.)
+                        widgets::mono(theme::text::MD)
                             .flex()
                             .text_color(theme::text_muted())
                             .child(div().text_color(theme::accent_ink()).child("› "))

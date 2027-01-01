@@ -25,7 +25,7 @@ pub fn framed_img(url: impl Into<SharedString>, frame_radius: Pixels, border: f3
 pub fn icon(name: &str) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
-        .size_4()
+        .size(px(theme::icon_size::MD))
         .flex_none()
         .text_color(theme::text_muted())
 }
@@ -143,12 +143,12 @@ pub fn portrait(url: impl Into<SharedString>, size: Pixels, live: bool) -> Div {
         .child(avatar_inner(url.into(), size))
         .when(live, |d| {
             d.child(
-                div().absolute().left_0().right_0().bottom(px(-8.)).flex().justify_center().child(
-                    mono(9.5)
+                div().absolute().left_0().right_0().bottom(px(-11.)).flex().justify_center().child(
+                    mono(theme::text::SM)
                         .flex()
                         .items_center()
-                        .h(px(16.))
-                        .px(px(6.))
+                        .h(px(theme::spacing::CONTROL_SM_H))
+                        .px_2()
                         .rounded_full()
                         .bg(theme::live())
                         .text_color(theme::on_media())
@@ -204,7 +204,7 @@ pub fn empty_state_with(art: impl IntoElement, text: impl Into<SharedString>) ->
             match lower.split_once(". ") {
                 Some((head, rest)) => d
                     .child(display_text(format!("{head}."), 20.).text_center().text_color(theme::text_muted()))
-                    .child(mono(11.5).max_w(px(280.)).line_height(px(18.)).text_center().text_color(theme::text_dim()).child(rest.to_string())),
+                    .child(mono(theme::text::MD).max_w(px(280.)).line_height(px(18.)).text_center().text_color(theme::text_dim()).child(rest.to_string())),
                 None => d.child(display_text(lower, 20.).text_center().text_color(theme::text_muted())),
             }
         })

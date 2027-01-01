@@ -29,7 +29,7 @@ impl Render for DraggedTile {
                 d.child(crate::images::img(self.thumb.clone()).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
             })
             .child(
-                widgets::mono(11.)
+                widgets::mono(theme::text::SM)
                     .absolute()
                     .left_1p5()
                     .bottom_1p5()
@@ -134,7 +134,7 @@ impl WatchPage {
             .child(if self.is_pip(&slot.player) { self.pip_placeholder(cx) } else { slot.player.clone().into_any_element() })
             .when(kind == TileKind::Grid && focused, |d| d.child(div().absolute().inset_0().border(px(3.)).border_color(theme::accent())))
             .child(
-                widgets::mono(11.)
+                widgets::mono(theme::text::SM)
                     .absolute()
                     .top(px(8. + top))
                     .left_2()
@@ -218,7 +218,7 @@ impl WatchPage {
                                 .rounded(theme::radius_sm())
                                 .bg(theme::accent())
                                 .shadow_md()
-                                .text_sm()
+                                .text_size(px(theme::text::LG))
                                 .text_color(theme::on_accent())
                                 .child(widgets::icon(if to_front { "spotlight" } else { "swap" }).size_4().text_color(theme::on_accent()))
                                 .child(if to_front { "bring to the front" } else { "swap places" }),

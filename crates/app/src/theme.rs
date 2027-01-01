@@ -399,7 +399,6 @@ pub mod spacing {
     pub const GAP_XS: f32 = 4.;
     pub const GAP_SM: f32 = 8.;
     pub const GAP_MD: f32 = 12.;
-    pub const GAP_LG: f32 = 16.;
     pub const POPOVER_MARGIN: f32 = 8.;
     pub const POPOVER_OFFSET: f32 = 6.;
     pub const POPOVER_PAD: f32 = 12.;

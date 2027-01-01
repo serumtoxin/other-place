@@ -89,11 +89,6 @@ impl Popover {
         self
     }
 
-    pub fn no_padding(mut self) -> Self {
-        self.padding = None;
-        self
-    }
-
     pub fn offset_top(mut self, offset: Pixels) -> Self {
         self.offset_top = Some(offset);
         self
