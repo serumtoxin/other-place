@@ -87,14 +87,14 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
                         })
                         .when_some(info.kind_label, |d, k| d.child(widgets::pill(k, theme::surface_3()))),
                 )
-                .child(widgets::fit_text("title", info.title.clone(), 1).text_sm().text_color(theme::text()))
+                .child(widgets::fit_text("title", info.title.clone(), 1).text_size(px(theme::text::LG)).text_color(theme::text()))
                 .when(!game.is_empty() || !tags.is_empty(), |d| {
                     let g = game.clone();
                     d.child(
                         div()
                             .flex()
                             .gap_1()
-                            .h(px(20.))
+                            .h(px(theme::spacing::CONTROL_SM_H))
                             .overflow_hidden()
                             .when(!game.is_empty(), |d| {
                                 d.child(

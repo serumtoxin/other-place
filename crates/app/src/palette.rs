@@ -164,16 +164,16 @@ impl Render for Palette {
                     cx.stop_propagation();
                     this.run(entry.clone(), cx);
                 }))
-                .child(widgets::mono(12.).w(px(10.)).text_color(theme::accent_ink()).child(if on { "›" } else { "" }))
+                .child(widgets::mono(theme::text::MD).w(px(10.)).text_color(theme::accent_ink()).child(if on { "›" } else { "" }))
                 .child(
-                    widgets::mono(12.5)
+                    widgets::mono(theme::text::MD)
                         .flex()
                         .gap_2()
                         .child(div().text_color(if on { theme::accent_ink() } else { theme::text_muted() }).child(verb))
                         .child(div().text_color(theme::text()).child(rest)),
                 )
                 .child(div().flex_1())
-                .child(widgets::mono(10.5).text_color(theme::text_muted()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
+                .child(widgets::mono(theme::text::SM).text_color(theme::text_muted()).max_w(px(260.)).overflow_hidden().whitespace_nowrap().child(e.hint))
         });
         div()
             .absolute()
@@ -202,9 +202,9 @@ impl Render for Palette {
                             .h(px(28.))
                             .px_4()
                             .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("command palette"))
+                            .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("command palette"))
                             .child(div().flex_1())
-                            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("esc")),
+                            .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("esc")),
                     )
                     .child(
                         div()
@@ -214,14 +214,14 @@ impl Render for Palette {
                             .h(px(44.))
                             .px_4()
                             .font_family(theme::mono_font())
-                            .text_size(px(14.))
+                            .text_size(px(theme::text::LG))
                             .text_color(theme::text())
                             .child(div().text_color(theme::accent_ink()).child("~ ›"))
                             .child(div().flex_1().child(self.input.clone())),
                     )
                     .child(div().flex().flex_col().py_1().children(rows))
                     .child(
-                        widgets::mono(10.)
+                        widgets::mono(theme::text::SM)
                             .flex()
                             .gap_4()
                             .h(px(26.))

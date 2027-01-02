@@ -13,16 +13,14 @@ use super::{icon, mono};
 pub enum ButtonStyle {
     Primary,
     Secondary,
+    Plain,
 }
 
-pub fn button(
+fn button_base(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    style: ButtonStyle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let label: SharedString = label.into();
-    let primary = style == ButtonStyle::Primary;
+) -> (Stateful<Div>, bool) {
     let id: ElementId = id.into();
     let hovered = crate::hover::is(&id);
     let base = crate::hover::track(div().id(id.clone()), id)
@@ -34,28 +32,51 @@ pub fn button(
         .h(px(theme::spacing::CONTROL_H))
         .px_3()
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(on_click);
-    base.font_family(theme::mono_font())
-        .text_size(px(12.))
+        .font_family(theme::mono_font())
+        .text_size(px(theme::text::MD))
         .rounded_full()
-        .bg(if primary { theme::accent() } else { theme::well() })
-        .text_color(if primary { theme::on_accent() } else { theme::text() })
-        .when(hovered, |d| {
-            if primary {
-                d.bg(theme::accent_hover())
-            } else {
-                d.bg(theme::hover())
-            }
-        })
-        .active(|d| {
-            if primary {
-                d.bg(theme::accent_hover()).opacity(0.9)
-            } else {
-                d.bg(theme::hover()).opacity(0.9)
-            }
-        })
-        .child(SharedString::from(label.to_lowercase()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(on_click)
+        .child(SharedString::from(label.into().to_lowercase()));
+    (base, hovered)
+}
+
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    style: ButtonStyle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (base, hovered) = button_base(id, label, on_click);
+    match style {
+        ButtonStyle::Plain => base
+            .px_2p5()
+            .text_color(theme::text())
+            .when(hovered, |d| d.bg(theme::hover()))
+            .active(|d| d.bg(theme::accent_soft()).opacity(0.9)),
+        ButtonStyle::Primary => base
+            .bg(theme::accent())
+            .text_color(theme::on_accent())
+            .when(hovered, |d| d.bg(theme::accent_hover()))
+            .active(|d| d.bg(theme::accent_hover()).opacity(0.9)),
+        ButtonStyle::Secondary => base
+            .bg(theme::well())
+            .text_color(theme::text())
+            .when(hovered, |d| d.bg(theme::hover()))
+            .active(|d| d.bg(theme::hover()).opacity(0.9)),
+    }
+}
+
+/// Plain text button that stays lit while its panel is open, matching the
+/// bare icon buttons beside it.
+pub fn toggle_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(id, label, ButtonStyle::Plain, on_click)
+        .when(on, |d| d.bg(theme::accent_soft()).text_color(theme::accent_ink()).font_weight(gpui::FontWeight::BOLD))
 }
 
 pub fn icon_button(
@@ -248,18 +269,8 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
         let handle = handles[i].clone();
         let (click_handle, key_handle) = (handle.clone(), handle.clone());
         let (click_value, key_value) = (value.clone(), value);
-        mono(12.)
-            .id(("tab", i))
+        tab(("tab", i), active)
             .track_focus(&handle)
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(28.))
-            .px_2p5()
-            .rounded_full()
-            .border(px(2.))
-            .border_color(gpui::transparent_black())
-            .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, window, cx| {
                 window.focus(&click_handle, cx);
@@ -273,12 +284,32 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
                 }
             })
             .focus_visible(|s| s.border_color(theme::accent()))
-            .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
-            .text_color(if active { theme::text() } else { theme::text_muted() })
-            .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
-            .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
             .child(SharedString::from(label.to_lowercase()))
     }))
+}
+
+/// Shared pill-tab look: normal control height, monospace small label, soft
+/// accent when active. Custom tab bars add their own icons and handlers.
+pub fn tab(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .h(px(theme::spacing::CONTROL_H))
+        .px_2p5()
+        .rounded_full()
+        .border(px(2.))
+        .border_color(gpui::transparent_black())
+        .font_family(theme::mono_font())
+        .text_size(px(theme::text::SM))
+        .cursor_pointer()
+        .bg(if active { theme::accent_soft() } else { gpui::transparent_black() })
+        .text_color(if active { theme::text() } else { theme::text_muted() })
+        .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
+        .when(!active, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
 }
 
 pub fn color_mode_card(
@@ -334,7 +365,7 @@ pub fn color_mode_card(
         .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
         .child(preview)
         .child(
-            mono(11.)
+            mono(theme::text::SM)
                 .flex()
                 .items_center()
                 .gap_1p5()

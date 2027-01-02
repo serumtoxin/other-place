@@ -273,18 +273,8 @@ impl ChatView {
                 .flex_col()
                 .children(c.items.iter().enumerate().map(|(i, item)| {
                     let selected = i == c.selected;
-                    let row = div()
-                        .id(("completion-item", i))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded(theme::radius_sm())
-                        .cursor_pointer()
-                        .text_sm()
+                    let row = widgets::menu_row(("completion-item", i))
                         .when(selected, |d| d.bg(theme::accent_soft()))
-                        .hover(|s| s.bg(theme::hover()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.completion.as_mut() {
                                 c.selected = i;
@@ -295,7 +285,7 @@ impl ChatView {
                         CompletionItem::Emote(e) => row
                             .child(div().w(px(36.)).flex().justify_center().child(crate::images::img(e.url.clone()).h(px(24.))))
                             .child(div().flex_1().text_color(theme::text()).child(e.name.clone()))
-                            .child(div().text_xs().text_color(theme::text_dim()).child(e.provider.label())),
+                            .child(div().text_size(px(theme::text::SM)).text_color(theme::text_dim()).child(e.provider.label())),
                         CompletionItem::User(u) => row
                             .child(div().w(px(36.)).flex().justify_center().child(icon("user")))
                             .child(div().flex_1().text_color(theme::text()).child(u.clone())),
@@ -320,7 +310,7 @@ impl ChatView {
                 .items_center()
                 .justify_between()
                 .px_2()
-                .text_xs()
+                .text_size(px(theme::text::MD))
                 .text_color(theme::text_muted())
                 .child(format!("Replying to @{name}"))
                 .child(icon_button("cancel-reply", "x", cx.listener(|this, _, _, cx| {
@@ -350,7 +340,7 @@ impl ChatView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_xs()
+                        .text_size(px(theme::text::MD))
                         .text_color(theme::text_muted())
                         .child("Send to")
                         .child(
@@ -367,18 +357,20 @@ impl ChatView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .pl_3()
+                    .pl_4()
                     .pr_1()
+                    .min_h(px(theme::spacing::CONTROL_H))
                     .rounded_full()
                     .bg(theme::well())
                     .when(input_focused, |d| d.shadow(theme::focus_ring()))
                     .text_size(px(settings.font_size))
+                    .line_height(px((settings.font_size * 1.45).round()))
                     .when(!settings.font_family.is_empty(), |d| d.font_family(settings.font_family.clone()))
                     .text_color(theme::text())
-                    .child(div().flex_1().min_w_0().py_1p5().child(self.input.clone()))
+                    .child(div().flex().items_center().flex_1().min_w_0().child(self.input.clone()))
                     .child(icon_button("emote-picker", "smile", cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)))),
             )
-            .when(!logged_in, |d| d.child(div().text_xs().text_color(theme::text_dim()).child("Read-only — sign in to chat")))
+            .when(!logged_in, |d| d.child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child("Read-only — sign in to chat")))
             .into_any_element()
     }
 
@@ -387,10 +379,10 @@ impl ChatView {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(40.))
+            .h(px(theme::spacing::CHAT_HEADER_H))
             .px_3()
-            .child(widgets::label_text("Chat replay", 11.).text_color(theme::text_muted()))
-            .child(div().text_xs().text_color(theme::text_dim()).child("synced to the video"))
+            .child(widgets::section_title("Chat replay"))
+            .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child("synced to the video"))
             .into_any_element()
     }
 }

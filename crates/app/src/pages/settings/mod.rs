@@ -156,9 +156,9 @@ impl SettingsPage {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2p5()
-            .h(px(34.))
-            .px_3()
+            .gap_2()
+            .h(px(theme::spacing::CONTROL_H))
+            .px_2p5()
             .rounded_full()
             .cursor_pointer()
             .map(|d| {
@@ -194,9 +194,9 @@ impl Rows {
             .gap_0p5()
             .flex_1()
             .min_w_0()
-            .child(div().text_sm().text_color(theme::text()).child(label.into()))
+            .child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child(label.into()))
             .when(!description.is_empty(), |d| {
-                d.child(div().text_xs().line_height(px(16.)).text_color(theme::text_dim()).child(description))
+                d.child(div().text_size(px(theme::text::MD)).line_height(px(16.)).text_color(theme::text_dim()).child(description))
             });
         let row = div().px_4().py_3();
         if self.stacked {
@@ -216,7 +216,7 @@ fn group(title: &str, rows: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_2()
-        .child(widgets::label_text(title.to_string(), 11.).text_color(theme::text_muted()))
+        .child(widgets::section_title(title))
         .child(widgets::panel().flex().flex_col().gap_0p5().children(rows))
         .into_any_element()
 }
@@ -226,13 +226,13 @@ fn plain_group(title: &str, content: impl IntoElement) -> AnyElement {
         .flex()
         .flex_col()
         .gap_2()
-        .child(widgets::label_text(title.to_string(), 11.).text_color(theme::text_muted()))
+        .child(widgets::section_title(title))
         .child(content)
         .into_any_element()
 }
 
 fn note(text: impl Into<SharedString>) -> AnyElement {
-    div().text_sm().text_color(theme::text_dim()).child(text.into()).into_any_element()
+    div().text_size(px(theme::text::LG)).text_color(theme::text_dim()).child(text.into()).into_any_element()
 }
 
 fn setter<V: 'static>(
@@ -315,11 +315,11 @@ impl Render for SettingsPage {
                             .gap_1()
                             .pr_10()
                             .child(widgets::display_text(tab.label(), 18.).text_color(theme::text()))
-                            .child(div().text_sm().text_color(theme::text_muted()).child(tab.blurb())),
+                            .child(div().text_size(px(theme::text::LG)).text_color(theme::text_muted()).child(tab.blurb())),
                     )
                     .children(groups)
                     .child(
-                        widgets::mono(11.)
+                        widgets::mono(theme::text::SM)
                             .pt_2()
                             .flex()
                             .flex_col()

@@ -12,13 +12,12 @@ use crate::nav::{self, NavRequest};
 use crate::pages::cards;
 use crate::player_view::WatchInfo;
 use crate::theme;
-use crate::widgets::input::text_field;
 use crate::widgets::{self, Popover, Select, Tooltip, icon};
 
 impl TvPage {
     fn channel_links(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let link = |id: &'static str, text: &'static str| {
-            widgets::mono(11.)
+            widgets::mono(theme::text::SM)
                 .id(id)
                 .flex_none()
                 .whitespace_nowrap()
@@ -31,10 +30,10 @@ impl TvPage {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2p5()
+            .gap_2()
             .child(div().size(px(6.)).flex_none().rounded_full().bg(theme::accent()))
             .child(
-                widgets::mono(11.)
+                widgets::mono(theme::text::SM)
                     .flex_none()
                     .whitespace_nowrap()
                     .text_color(theme::text())
@@ -54,17 +53,7 @@ impl TvPage {
     }
 
     fn category_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let row = |id: (&'static str, usize)| {
-            widgets::mono(11.)
-                .id(id)
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(px(26.))
-                .px_2()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::hover()))
-        };
+        let row = |id: (&'static str, usize)| widgets::menu_row(id).text_size(px(theme::text::SM));
         let query = self
             .cat_input
             .as_ref()
@@ -77,7 +66,7 @@ impl TvPage {
                 .text_color(theme::accent_ink())
                 .child("↻ surprise me")
                 .child(div().flex_1())
-                .child(widgets::mono(10.).text_color(theme::text_dim()).child("a random one"))
+                .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("a random one"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_category_picker(window, cx);
                     this.pick_category(None, window, cx);
@@ -91,7 +80,7 @@ impl TvPage {
                     .text_color(theme::text())
                     .child(widgets::fit_text("tv-cat-name", name.to_lowercase(), 1).flex_1().min_w_0())
                     .when_some(*viewers, |d, v| {
-                        d.child(widgets::mono(10.).flex_none().text_color(theme::text_dim()).child(widgets::format_count(v)))
+                        d.child(widgets::mono(theme::text::SM).flex_none().text_color(theme::text_dim()).child(widgets::format_count(v)))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_category_picker(window, cx);
@@ -129,20 +118,12 @@ impl TvPage {
         let content = div()
             .flex()
             .flex_col()
+            .gap_1()
             .when_some(input, |d, input| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .h(px(34.))
-                        .child(icon("search").size(px(12.)).text_color(theme::text_dim()))
-                        .child(text_field(&input, window, cx).flex_1().h(px(26.)).font_family(theme::mono_font()).text_size(px(12.))),
-                )
+                d.child(crate::widgets::input::search_field(&input, window, cx))
             })
-            .child(div().flex().flex_col().py_1().children(rows))
-            .when_some(note, |d, n| d.child(widgets::mono(10.5).px_2().pb_2().text_color(theme::text_dim()).child(n)));
+            .child(div().flex().flex_col().children(rows))
+            .when_some(note, |d, n| d.child(widgets::mono(theme::text::SM).px_2().pb_2().text_color(theme::text_dim()).child(n)));
         div()
             .absolute()
             .top_0()
@@ -152,7 +133,7 @@ impl TvPage {
                     .anchor(gpui::Anchor::BottomLeft)
                     .priority(theme::z::POPOVER)
                     .width(px(280.))
-                    .no_padding()
+                    .padding(px(theme::spacing::POPOVER_MENU_PAD))
                     .offset_bottom(px(theme::spacing::POPOVER_OFFSET))
                     .dismiss_key("tv-category")
                     .on_dismiss(cx.listener(|this, _, window, cx| {
@@ -178,7 +159,7 @@ impl TvPage {
                     ..WatchInfo::live(&s.login)
                 };
                 let after = vec![
-                    widgets::button("tv-profile", "Channel", widgets::ButtonStyle::Secondary, move |_, _, cx| {
+                    widgets::button("tv-profile", "Channel", widgets::ButtonStyle::Plain, move |_, _, cx| {
                         nav::navigate(cx, NavRequest::Profile(login.clone()))
                     })
                     .into_any_element(),
@@ -233,7 +214,7 @@ impl TvPage {
             .flex()
             .items_center()
             .gap_1()
-            .child(widgets::mono(10.5).text_color(theme::text_dim()).child("surfing"))
+            .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child("surfing"))
             .child(mode_select);
         let this = cx.entity();
         let intervals: Vec<(SharedString, SharedString)> = [("20", "every 20s"), ("45", "every 45s"), ("90", "every 90s"), ("0", "by hand")]
@@ -252,13 +233,13 @@ impl TvPage {
 
         let category_picker = (self.mode == TvMode::Category).then(|| {
             let now = self.category.clone().unwrap_or_else(|| "…".into()).to_lowercase();
-            let trigger = widgets::mono(11.)
+            let trigger = widgets::mono(theme::text::SM)
                 .id("tv-category")
                 .flex()
                 .items_center()
                 .gap_1()
                 .h(px(theme::spacing::CONTROL_SM_H))
-                .px_1p5()
+                .px_2()
                 .min_w_0()
                 .font_weight(gpui::FontWeight::BOLD)
                 .cursor_pointer()
@@ -267,7 +248,7 @@ impl TvPage {
                 .when(self.cat_open, |d| d.bg(theme::accent_soft()))
                 .hover(|s| s.bg(theme::hover()))
                 .child(widgets::fit_quiet(now.clone()).min_w_0())
-                .child(icon("search").size(px(11.)).text_color(theme::text_muted()))
+                .child(icon("search").size_3().text_color(theme::text_muted()))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| {
                     if this.cat_open {
@@ -284,7 +265,7 @@ impl TvPage {
                 .gap_1()
                 .min_w_0()
                 .flex_shrink_1()
-                .child(widgets::mono(10.5).flex_none().text_color(theme::text_dim()).child("in"))
+                .child(widgets::mono(theme::text::SM).flex_none().text_color(theme::text_dim()).child("in"))
                 .child(div().relative().min_w_0().child(trigger).children(popup))
         });
 
@@ -308,7 +289,7 @@ impl TvPage {
                     .tooltip(|_, cx| Tooltip::view("Pause / resume auto-flip (A)", cx)),
                 )
             })
-            .child(widgets::mono(11.).w(px(64.)).text_color(theme::text_muted()).whitespace_nowrap().child(countdown_text))
+            .child(widgets::mono(theme::text::SM).w(px(64.)).text_color(theme::text_muted()).whitespace_nowrap().child(countdown_text))
             .child(interval_select);
 
         let tuner = div()
@@ -328,17 +309,17 @@ impl TvPage {
                     .items_center()
                     .flex_wrap()
                     .gap_x_3()
-                    .gap_y_1p5()
+                    .gap_y_2()
                     .px_4()
-                    .py_1p5()
-                    .min_h(px(36.))
+                    .py_1()
+                    .min_h(px(theme::spacing::BAR_H))
                     .min_w_0()
                     .child(self.channel_links(cx))
                     .child(div().flex_none().child(mode_tabs))
                     .children(category_picker)
                     .when(cards::page_at_least(theme::breakpoint::WIDE), |d| {
                         d.child(
-                            widgets::mono(10.)
+                            widgets::mono(theme::text::SM)
                                 .flex_1()
                                 .flex_basis(px(0.))
                                 .min_w_0()

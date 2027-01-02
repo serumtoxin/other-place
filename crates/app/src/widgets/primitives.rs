@@ -25,7 +25,7 @@ pub fn framed_img(url: impl Into<SharedString>, frame_radius: Pixels, border: f3
 pub fn icon(name: &str) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
-        .size_4()
+        .size(px(theme::icon_size::MD))
         .flex_none()
         .text_color(theme::text_muted())
 }
@@ -55,21 +55,21 @@ pub fn panel() -> Div {
 }
 
 pub fn lcd(text: impl Into<SharedString>) -> Div {
-    mono(12.)
+    mono(theme::text::MD)
         .flex()
         .items_center()
-        .h(px(22.))
+        .h(px(theme::spacing::CONTROL_SM_H))
         .text_color(theme::text_muted())
         .child(text.into())
 }
 
 pub fn media_label(text: impl Into<SharedString>) -> Div {
-    mono(11.)
+    mono(theme::text::SM)
         .flex()
         .items_center()
-        .px_1p5()
-        .h(px(20.))
-        .rounded(theme::radius_sm())
+        .px(px(theme::spacing::GAP_SM))
+        .h(px(theme::spacing::CONTROL_SM_H))
+        .rounded_full()
         .bg(theme::media_bg())
         .font_weight(FontWeight::BOLD)
         .text_color(theme::on_media())
@@ -78,11 +78,12 @@ pub fn media_label(text: impl Into<SharedString>) -> Div {
 
 pub fn chip(text: impl Into<SharedString>) -> Div {
     let text: SharedString = text.into();
-    mono(11.)
+    mono(theme::text::SM)
         .flex()
+        .flex_none()
         .items_center()
-        .px_2()
-        .h(px(20.))
+        .px(px(theme::spacing::GAP_SM))
+        .h(px(theme::spacing::CONTROL_SM_H))
         .text_color(theme::text_muted())
         .bg(theme::hover())
         .rounded_full()
@@ -177,7 +178,7 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .items_center()
-        .child(mono(11.).flex_none().font_weight(FontWeight::BOLD).text_color(theme::text_muted()).child(SharedString::from(text.to_uppercase())))
+        .child(mono(theme::text::SM).flex_none().font_weight(FontWeight::BOLD).text_color(theme::text_muted()).child(SharedString::from(text.to_uppercase())))
 }
 
 pub fn page_title(text: impl Into<SharedString>) -> Div {
@@ -203,7 +204,7 @@ pub fn empty_state_with(art: impl IntoElement, text: impl Into<SharedString>) ->
             match lower.split_once(". ") {
                 Some((head, rest)) => d
                     .child(display_text(format!("{head}."), 20.).text_center().text_color(theme::text_muted()))
-                    .child(mono(11.5).max_w(px(280.)).line_height(px(18.)).text_center().text_color(theme::text_dim()).child(rest.to_string())),
+                    .child(mono(theme::text::MD).max_w(px(280.)).line_height(px(18.)).text_center().text_color(theme::text_dim()).child(rest.to_string())),
                 None => d.child(display_text(lower, 20.).text_center().text_color(theme::text_muted())),
             }
         })
@@ -214,13 +215,13 @@ pub fn empty_state_with(art: impl IntoElement, text: impl Into<SharedString>) ->
 pub fn badge(lead: Option<AnyElement>, text: impl Into<SharedString>, color: impl Into<Hsla>) -> Div {
     let color: Hsla = color.into();
     let tint = if color.s < 0.15 { theme::text_muted() } else { theme::readable_on(color, theme::bg(), 5.4) };
-    mono(10.)
+    mono(theme::text::SM)
         .flex()
         .flex_none()
         .items_center()
-        .when(lead.is_some(), |d| d.gap(px(4.)))
-        .px(px(7.))
-        .h(px(17.))
+        .when(lead.is_some(), |d| d.gap(px(theme::spacing::GAP_XS)))
+        .px(px(theme::spacing::GAP_SM))
+        .h(px(theme::spacing::CONTROL_SM_H))
         .rounded_full()
         .bg(tint.opacity(if theme::is_light() { 0.12 } else { 0.18 }))
         .text_color(tint)

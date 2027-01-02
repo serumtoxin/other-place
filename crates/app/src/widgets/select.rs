@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::theme;
 
-use super::{icon, popover_surface};
+use super::{icon, menu_row, menu_row_selected, popover_surface};
 
 #[derive(IntoElement)]
 pub struct Select {
@@ -210,17 +210,10 @@ impl RenderOnce for Select {
                         let on_change = on_change.clone();
                         let open = open_close.clone();
                         let is_sel = value == selected;
-                        div()
-                            .id(("opt", i))
-                            .px_2()
-                            .py_1()
-                            .rounded(theme::radius_sm())
-                            .when(!compact, |d| d.text_sm())
-                            .when(compact, |d| d.text_size(px(if quiet { 12. } else { 11. })).whitespace_nowrap())
+                        let row = if is_sel { menu_row_selected(("opt", i)) } else { menu_row(("opt", i)) };
+                        row.when(compact, |d| d.text_size(px(if quiet { 12. } else { 11. })).whitespace_nowrap())
                             .text_color(if is_sel { theme::on_accent() } else { theme::text() })
                             .when(is_sel, |d| d.bg(theme::accent()))
-                            .cursor_pointer()
-                            .when(!is_sel, |d| d.hover(|s| s.bg(theme::hover())))
                             .when(fonts && !value.is_empty(), |d| d.font_family(value.clone()))
                             .child(if compact { SharedString::from(label.to_lowercase()) } else { label })
                             .on_click(move |_, window, cx| {

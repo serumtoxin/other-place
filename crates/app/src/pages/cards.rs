@@ -122,10 +122,10 @@ pub fn stream_card(id: impl Into<ElementId>, info: WatchInfo, viewers: u64, upti
                             nav::navigate(cx, NavRequest::Profile(profile.clone()))
                         }),
                 )
-                .child(widgets::fit_text("game", info.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(10.5)).flex_none().max_w(px(130.)).text_color(theme::text_dim())),
+                .child(widgets::fit_text("game", info.game.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(theme::text::SM)).flex_none().max_w(px(130.)).text_color(theme::text_dim())),
         )
-        .child(widgets::fit_text("title", info.title.clone(), 1).font_family(theme::mono_font()).text_size(px(11.5)).text_color(theme::text_muted()))
-        .child(widgets::mono(10.5).text_color(theme::text_dim()).child(meta))
+        .child(widgets::fit_text("title", info.title.clone(), 1).font_family(theme::mono_font()).text_size(px(theme::text::MD)).text_color(theme::text_muted()))
+        .child(widgets::mono(theme::text::SM).text_color(theme::text_dim()).child(meta))
         .map(|d| nav::middle_click_new_tab(d, watch.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(watch.clone())))
 }
@@ -180,7 +180,7 @@ pub fn live_stream_card(
         });
     let category = if info.game.trim().is_empty() {
         div()
-            .child(widgets::mono(10.5).line_height(px(15.)).text_color(theme::text_dim()).child("no category"))
+            .child(widgets::mono(theme::text::SM).line_height(px(15.)).text_color(theme::text_dim()).child("no category"))
             .into_any_element()
     } else {
         let target = info.game.clone();
@@ -193,7 +193,7 @@ pub fn live_stream_card(
             .child(
                 widgets::fit_text("game", info.game.to_lowercase(), 1)
                     .font_family(theme::mono_font())
-                    .text_size(px(10.5))
+                    .text_size(px(theme::text::SM))
                     .line_height(px(15.)),
             )
             .on_click(move |_, _, cx| {
@@ -220,8 +220,8 @@ pub fn live_stream_card(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .pt(px(9.))
+                .gap(px(theme::spacing::GAP_XS))
+                .pt_2()
                 .child(
                     div()
                         .flex()
@@ -233,18 +233,16 @@ pub fn live_stream_card(
                             div()
                                 .flex()
                                 .flex_none()
-                                .relative()
-                                .top(px(3.))
                                 .items_center()
-                                .gap(px(5.))
+                                .gap(px(theme::spacing::GAP_XS))
                                 .child(div().size(px(5.)).rounded_full().bg(theme::live()))
-                                .child(widgets::mono(10.5).line_height(px(14.)).text_color(theme::text()).child(widgets::format_count(viewers))),
+                                .child(widgets::mono(theme::text::SM).line_height(px(15.)).text_color(theme::text()).child(widgets::format_count(viewers))),
                         ),
                 )
                 .child(
                     widgets::fit_text("title", info.title.clone(), 1)
                         .font_family(theme::mono_font())
-                        .text_size(px(11.5))
+                        .text_size(px(theme::text::MD))
                         .line_height(px(16.))
                         .text_color(theme::text_muted()),
                 )
@@ -355,6 +353,19 @@ pub fn render_streamer_menu(
         .into_any_element()
 }
 
+pub fn media_columns(width: f32) -> (usize, f32) {
+    let gap = 16.;
+    let tile = |n: usize| (width - gap * n.saturating_sub(1) as f32) / n as f32;
+    let mut n = (((width + gap) / (280. + gap)).round() as usize).max(1);
+    while n > 1 && tile(n) < 208. {
+        n -= 1;
+    }
+    while tile(n) > 340. {
+        n += 1;
+    }
+    (n, tile(n))
+}
+
 pub fn media_card(
     id: impl Into<ElementId>,
     thumb: String,
@@ -364,13 +375,25 @@ pub fn media_card(
     progress: Option<f32>,
     info: WatchInfo,
 ) -> impl IntoElement {
-    let w = fit_column(280.);
+    media_card_w(id, thumb, badge, title, subtitle, progress, info, fit_column(280.))
+}
+
+pub fn media_card_w(
+    id: impl Into<ElementId>,
+    thumb: String,
+    badge: String,
+    title: String,
+    subtitle: String,
+    progress: Option<f32>,
+    info: WatchInfo,
+    w: f32,
+) -> impl IntoElement {
     div()
         .id(id)
         .w(px(w))
         .flex()
         .flex_col()
-        .gap_1p5()
+        .gap_2()
         .cursor_pointer()
         .group("media-card")
         .child(
@@ -390,8 +413,8 @@ pub fn media_card(
                     )
                 }),
         )
-        .child(widgets::fit_text("title", title, 2).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
-        .child(widgets::fit_text("subtitle", subtitle, 1).text_xs().text_color(theme::text_muted()))
+        .child(widgets::fit_text("title", title, 2).text_size(px(theme::text::LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+        .child(widgets::fit_text("subtitle", subtitle, 1).text_size(px(theme::text::MD)).text_color(theme::text_muted()))
         .map(|d| nav::middle_click_new_tab(d, info.clone()))
         .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Watch(info.clone())))
 }
@@ -404,13 +427,13 @@ pub fn category_card(id: impl Into<ElementId>, name: String, box_art: String, vi
         .w(px(w))
         .flex()
         .flex_col()
-        .gap_1p5()
+        .gap_2()
         .cursor_pointer()
         .group("category-card")
         .child(thumb_frame(box_art, w, w * 184. / 138., "category-card"))
-        .child(widgets::fit_text("name", name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(12.)).text_color(theme::text()))
+        .child(widgets::fit_text("name", name.to_lowercase(), 1).font_family(theme::mono_font()).text_size(px(theme::text::MD)).text_color(theme::text()))
         .child(
-            widgets::mono(10.5)
+            widgets::mono(theme::text::SM)
                 .text_color(theme::text_dim())
                 .child(if viewers > 0 { format!("{} watching", widgets::format_count(viewers)) } else { "twitch category".to_string() }),
         )
@@ -450,7 +473,7 @@ pub fn header_with(
                 .min_w_0()
                 .gap_1()
                 .child(widgets::page_title(title))
-                .when(!subtitle.is_empty(), |d| d.child(widgets::mono(12.5).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase()))),
+                .when(!subtitle.is_empty(), |d| d.child(widgets::mono(theme::text::MD).pt_1().text_color(theme::text_muted()).child(subtitle.to_lowercase()))),
         )
         .child(beside)
         .child(div().flex_1())
@@ -468,18 +491,18 @@ pub fn social_links(id: &'static str, links: &[twitch::gql::SocialLink]) -> gpui
             .flex()
             .items_center()
             .gap_2()
-            .px_2p5()
-            .py_1p5()
+            .px_2()
+            .py_1()
             .rounded(theme::radius_sm())
             .cursor_pointer()
             .hover(|s| s.bg(theme::hover()))
-            .child(widgets::icon("external").size(px(13.)))
+            .child(widgets::icon("external").size(px(theme::icon_size::SM)))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().text_sm().text_color(theme::text()).child(l.title.clone()))
-                    .child(div().text_xs().text_color(theme::text_dim()).child(short_url(&l.url))),
+                    .child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child(l.title.clone()))
+                    .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(short_url(&l.url))),
             )
             .on_click(move |_, _, cx| cx.open_url(&url))
     }))

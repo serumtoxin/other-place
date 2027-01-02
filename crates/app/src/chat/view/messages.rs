@@ -146,7 +146,7 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_sm()
+                .text_size(px(theme::text::LG))
                 .text_color(theme::text_dim())
                 .child("No matching messages")
                 .into_any_element(),

@@ -213,7 +213,7 @@ impl ChatView {
                     ),
             )
             .child(
-                mono(11.)
+                mono(theme::text::SM)
                     .flex()
                     .gap_1()
                     .text_color(theme::text_dim())
@@ -226,14 +226,14 @@ impl ChatView {
                     .id(("room-mode", i))
                     .flex()
                     .items_center()
-                    .gap_0p5()
-                    .px_1p5()
-                    .h(px(20.))
+                    .gap_1()
+                    .px_2()
+                    .h(px(theme::spacing::CONTROL_SM_H))
                     .rounded_full()
                     .bg(theme::hover())
-                    .child(icon(icon_name).size_3().text_color(theme::text()))
+                    .child(icon(icon_name).size_3p5().text_color(theme::text()))
                     .when(!label.is_empty(), |d| {
-                        d.child(mono(10.).text_color(theme::text()).child(label))
+                        d.child(mono(theme::text::SM).text_color(theme::text()).child(label))
                     })
                     .tooltip(move |_, cx| Tooltip::view(desc.clone(), cx))
             }))
@@ -268,8 +268,8 @@ impl ChatView {
                 .px_2()
                 .py_1p5()
                 .child(icon("search").size_3p5().text_color(theme::accent_ink()))
-                .child(text_field(&s.input, window, cx).flex_1().h(px(28.)).px_2())
-                .child(mono(11.).text_color(theme::text_muted()).child(format!("{count}")))
+                .child(text_field(&s.input, window, cx).flex_1())
+                .child(mono(theme::text::SM).text_color(theme::text_muted()).child(format!("{count}")))
                 .child(icon_button("close-search", "x", cx.listener(|this, _, window, cx| this.close_search(window, cx))))
                 .into_any_element()
         })
@@ -336,7 +336,7 @@ impl ChatView {
                         .pr_1()
                         .pt_1()
                         .child(icon("pin").size_3().text_color(theme::accent()))
-                        .child(mono(10.5).text_color(theme::text_dim()).child(by))
+                        .child(mono(theme::text::SM).text_color(theme::text_dim()).child(by))
                         .child(div().flex_1())
                         .when(tall, |d| {
                             d.child(
@@ -385,13 +385,13 @@ impl ChatView {
                 .map(|d| {
                     if tall {
                         d.child(
-                            mono(10.)
+                            mono(theme::text::SM)
                                 .id("pin-more")
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .px_2()
-                                .h(px(22.))
+                                .h(px(theme::spacing::CONTROL_SM_H))
                                 .cursor_pointer()
                                 .text_color(theme::accent_ink())
                                 .hover(|s| s.bg(theme::hover()))

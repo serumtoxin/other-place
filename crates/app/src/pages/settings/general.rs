@@ -85,7 +85,7 @@ impl SettingsPage {
                         .gap_3()
                         .when_some(me.clone(), |d, me| {
                             d.child(widgets::avatar(me.profile_image_url, px(40.)))
-                                .child(div().flex_1().min_w_0().text_sm().text_color(theme::text()).child(format!("Logged in as {}", me.display_name)))
+                                .child(div().flex_1().min_w_0().text_size(px(theme::text::LG)).text_color(theme::text()).child(format!("Logged in as {}", me.display_name)))
                         })
                         .child(div().flex_1())
                         .child(button("logout", "Log out", ButtonStyle::Secondary, {
@@ -101,7 +101,7 @@ impl SettingsPage {
                             .flex_wrap()
                             .items_center()
                             .gap_3()
-                            .text_sm()
+                            .text_size(px(theme::text::LG))
                             .text_color(theme::text())
                             .child(div().flex_1().min_w(px(220.)).child(
                                 "Reconnect your account to send chat messages reliably (Other Place now uses Twitch's chat API, which needs one more permission).",
@@ -121,7 +121,7 @@ impl SettingsPage {
             _ => {
                 rows.push(r.block(
                     div()
-                        .text_sm()
+                        .text_size(px(theme::text::LG))
                         .text_color(theme::text_muted())
                         .child("Log in to see who you follow, search channels and categories, use your emotes and send chat messages."),
                 ));
@@ -132,7 +132,7 @@ impl SettingsPage {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .child(div().text_sm().text_color(theme::text()).child("Enter this code on Twitch to finish logging in:"))
+                            .child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child("Enter this code on Twitch to finish logging in:"))
                             .child(div().flex().child(widgets::lcd(code.user_code.clone()).text_size(px(30.)).h(px(48.)).px_4()))
                             .child(
                                 div()
@@ -149,7 +149,7 @@ impl SettingsPage {
                             )
                             .into_any_element()
                     }
-                    LoginState::Validating => div().text_sm().text_color(theme::text_muted()).child("Contacting Twitch…").into_any_element(),
+                    LoginState::Validating => div().text_size(px(theme::text::LG)).text_color(theme::text_muted()).child("Contacting Twitch…").into_any_element(),
                     other => div()
                         .flex()
                         .flex_wrap()
@@ -164,7 +164,7 @@ impl SettingsPage {
                                 LoginState::Error(e) => Some(e.clone()),
                                 _ => None,
                             },
-                            |d, e| d.child(div().text_sm().text_color(theme::ink(theme::danger())).child(e)),
+                            |d, e| d.child(div().text_size(px(theme::text::LG)).text_color(theme::ink(theme::danger())).child(e)),
                         )
                         .into_any_element(),
                 }));

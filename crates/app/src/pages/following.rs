@@ -29,12 +29,13 @@ impl Render for DraggedChannel {
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_1p5()
+            .px_2p5()
+            .h(px(theme::spacing::CONTROL_H))
             .rounded_full()
             .bg(theme::marker())
             .shadow(theme::popover_shadow())
-            .text_sm()
+            .font_family(theme::mono_font())
+            .text_size(px(theme::text::LG))
             .text_color(theme::on_marker())
             .child(widgets::avatar(self.avatar.clone(), px(22.)))
             .child(self.name.clone())
@@ -158,7 +159,7 @@ impl FollowingPage {
                     .p_1()
                     .rounded(theme::radius_sm())
                     .child(cards::stream_card(("live-card", ix), info, s.viewer_count, widgets::uptime(&s.started_at)))
-                    .child(div().absolute().top_3().right_3().flex().gap_1().child(bell).child(star)),
+                    .child(div().absolute().top(px(theme::spacing::GAP_MD)).right(px(theme::spacing::GAP_MD)).flex().gap_1().child(bell).child(star)),
                 Some(menu_info),
             )
         } else {
@@ -191,7 +192,7 @@ impl FollowingPage {
                     .font_family(theme::mono_font())
                     .hover(|s| s.bg(theme::hover()))
                     .child(widgets::avatar(ch.avatar.clone(), px(28.)).opacity(0.75))
-                    .child(widgets::fit_name("name", ch.name.clone()).flex_1().min_w_0().text_sm().text_color(theme::text_muted()))
+                    .child(widgets::fit_name("name", ch.name.clone()).flex_1().min_w_0().text_size(px(theme::text::LG)).text_color(theme::text_muted()))
                     .child(crate::notify::bell(SharedStr::from(format!("bell-{}", ch.id)), &ch.login, &ch.name, cx))
                     .child(star)
                     .on_click(move |_, _, cx| nav::navigate(cx, NavRequest::Profile(login.clone()))),
@@ -245,19 +246,17 @@ impl FollowingPage {
             .px_1();
         head = match section {
             FollowSection::Favorites => head.child(icon("star").size_4().text_color(theme::readable_on(theme::marker(), theme::bg(), 3.))),
-            FollowSection::Folder(id) => head.child(
-                div()
-                    .id(SharedStr::from(format!("collapse-{id}")))
-                    .cursor_pointer()
-                    .child(icon(if collapsed { "chevron-right" } else { "chevron-down" }).size_4().text_color(theme::text_muted()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.update_following(cx, |f| {
-                            if let Some(folder) = f.folder_mut(id) {
-                                folder.collapsed = !folder.collapsed;
-                            }
-                        })
-                    })),
-            ),
+            FollowSection::Folder(id) => head.child(widgets::icon_button_sm(
+                SharedStr::from(format!("collapse-{id}")),
+                if collapsed { "chevron-right" } else { "chevron-down" },
+                cx.listener(move |this, _, _, cx| {
+                    this.update_following(cx, |f| {
+                        if let Some(folder) = f.folder_mut(id) {
+                            folder.collapsed = !folder.collapsed;
+                        }
+                    })
+                }),
+            )),
             FollowSection::Rest => head,
         };
         let renaming = match (section, &self.renaming) {
@@ -265,7 +264,7 @@ impl FollowingPage {
             _ => None,
         };
         head = match renaming {
-            Some(input) => head.child(text_field(&input, window, cx).w(px(220.)).h(px(28.)).px_2()),
+            Some(input) => head.child(text_field(&input, window, cx).w(px(220.))),
             None => head.child(widgets::section_title(format!("{title} · {live_n} live / {}", channels.len()))),
         };
         if let FollowSection::Folder(id) = section {
@@ -281,7 +280,7 @@ impl FollowingPage {
         let head = self.drop_target(head, section, None, cx);
 
         let (live, offline): (Vec<_>, Vec<_>) = channels.into_iter().partition(|c| c.live.is_some());
-        let mut body = div().flex().flex_col().gap_5();
+        let mut body = div().flex().flex_col().gap_4();
         if live.is_empty() && offline.is_empty() {
             body = body.child(
                 self.drop_target(
@@ -290,7 +289,7 @@ impl FollowingPage {
                         .p_4()
                         .rounded(theme::radius_md())
                         .bg(theme::hover())
-                        .text_sm()
+                        .text_size(px(theme::text::LG))
                         .text_color(theme::text_dim())
                         .child(empty_hint),
                     section,
@@ -392,7 +391,7 @@ impl Render for FollowingPage {
             .items_center()
             .gap_x_4()
             .gap_y_2()
-            .child(text_field(&self.filter, window, cx).w(px(cards::fit_column(250.))).h(px(32.)).px_3())
+            .child(text_field(&self.filter, window, cx).w(px(cards::fit_column(250.))))
             .when(logged_in, |d| d.child(mode))
             .when(logged_in && organized, |d| {
                 d.child(button("new-folder", "New folder", ButtonStyle::Secondary, cx.listener(|this, _, window, cx| {
@@ -419,7 +418,7 @@ impl Render for FollowingPage {
                     .gap_3()
                     .py_4()
                     .child(widgets::display_text(if validating { "Signing in…" } else { "Sign in to see who you follow" }, 13.).text_color(theme::text()))
-                    .child(div().text_sm().text_color(theme::text_muted()).child("Browse works without an account, and you can watch any channel and read its chat. Searching channels and categories needs a Twitch sign-in."))
+                    .child(div().text_size(px(theme::text::LG)).text_color(theme::text_muted()).child("Browse works without an account, and you can watch any channel and read its chat. Searching channels and categories needs a Twitch sign-in."))
                     .child(button("to-settings", "Open account settings", ButtonStyle::Primary, |_, _, cx| nav::navigate(cx, NavRequest::Settings))),
             );
         }
@@ -438,14 +437,14 @@ impl Render for FollowingPage {
                     .gap_2()
                     .py_6()
                     .child(widgets::display_text("reconnecting to twitch", 13.).text_color(theme::text()))
-                    .child(widgets::mono(12.).text_color(theme::text_muted()).child(what))
+                    .child(widgets::mono(theme::text::MD).text_color(theme::text_muted()).child(what))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
-                            .child(widgets::mono(12.).text_color(theme::accent_ink()).child(next)),
+                            .child(widgets::mono(theme::text::MD).text_color(theme::accent_ink()).child(next)),
                     )
                     .child(
                         div().pt_2().child(button("feed-retry", "refresh now", ButtonStyle::Secondary, move |_, _, cx| {
@@ -473,7 +472,7 @@ impl Render for FollowingPage {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_1()
-                                .text_sm()
+                                .text_size(px(theme::text::LG))
                                 .text_color(theme::text_muted())
                                 .child(widgets::display_text("Organize who you follow", 13.).text_color(theme::text()))
                                 .child("Channels start out sorted by viewers. From here the order is yours and it stays put:")

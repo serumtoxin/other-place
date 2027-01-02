@@ -349,10 +349,13 @@ impl ChatView {
             let active_ink = if theme::contrast(theme::on_tag(), tag_color) >= 4.5 { theme::on_tag() } else { gpui::rgb(0xffffff).into() };
             div()
                 .id(SharedString::from(format!("tag-{}", tag.label())))
-                .px_2p5()
-                .py_1()
+                .flex()
+                .items_center()
+                .px_2()
+                .h(px(theme::spacing::CONTROL_SM_H))
                 .rounded_full()
-                .text_xs()
+                .font_family(theme::mono_font())
+                .text_size(px(theme::text::SM))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .text_color(if active { active_ink } else { theme::ink(tag_color) })
@@ -405,7 +408,7 @@ impl ChatView {
             .rounded(theme::radius_md())
             .bg(theme::surface_2())
             .shadow(theme::popover_shadow())
-            .text_size(px(13.))
+            .text_size(px(theme::text::MD))
             .child(
                 div()
                     .flex()
@@ -419,14 +422,14 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .child(widgets::fit_name("card-name", card.display_name.clone()).font_weight(FontWeight::BOLD).text_color(theme::text()))
-                            .child(div().text_xs().text_color(theme::text_dim()).child(created)),
+                            .child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(created)),
                     )
                     .child(icon_button("close-card", "x", cx.listener(|this, _, _, cx| {
                         this.user_card = None;
                         cx.notify();
                     }))),
             )
-            .child(div().flex().gap_1p5().children(tag_buttons))
+            .child(div().flex().flex_wrap().gap_2().children(tag_buttons))
             .child(crate::widgets::input::text_field(&card.note, window, cx))
             .child(
                 div()
@@ -446,7 +449,7 @@ impl ChatView {
                     }))),
             )
             .when_some(card.log.save_status.clone(), |d, status| {
-                d.child(div().text_xs().text_color(theme::text_dim()).child(status))
+                d.child(div().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(status))
             })
             .child(widgets::section_title(recent_title(self.combined(), &card.log.channel)))
             .child(
@@ -456,7 +459,7 @@ impl ChatView {
                     .gap_2()
                     .min_w_0()
                     .when_some(load_button, |d, b| d.child(b))
-                    .child(div().flex_1().min_w_0().text_xs().text_color(theme::text_dim()).child(older_text)),
+                    .child(div().flex_1().min_w_0().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(older_text)),
             )
             .child(
                 gpui::list(card.log.list.clone(), cx.processor(|this: &mut ChatView, ix, _window, cx| this.render_card_line(ix, cx)))
@@ -478,9 +481,9 @@ impl ChatView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_x(px(3.))
+            .gap_x(px(theme::spacing::GAP_XS))
             .text_color(theme::text())
-            .child(div().text_color(theme::text_dim()).text_xs().child(line.time.clone()))
+            .child(div().text_color(theme::text_dim()).text_size(px(theme::text::SM)).child(line.time.clone()))
             .when(system_only, |d| d.child(div().child(message_text(&line.msg))))
             .when(!system_only, |d| d.children(render_fragments(&line, 10_000 + ix * 100, &settings, cx)))
             .into_any_element()
@@ -942,7 +945,6 @@ impl ChatView {
                 div()
                     .flex()
                     .flex_col()
-                    .py_1()
                     .children(items.into_iter().enumerate().map(|(i, (icon_name, label, action))| {
                         widgets::menu_item(
                             ("chat-menu-item", i),
@@ -959,7 +961,7 @@ impl ChatView {
             .position(pos)
             .priority(theme::z::MENU)
             .width(px(200.))
-            .no_padding()
+            .padding(px(theme::spacing::POPOVER_MENU_PAD))
             .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
@@ -1005,12 +1007,12 @@ impl ChatView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(32.))
+                        .h(px(theme::spacing::CONTROL_H))
                         .px_3()
                         .flex_none()
                         .child(icon("users").size_3p5().text_color(theme::accent_ink()))
                         .child(
-                            widgets::label_text(format!("Thread // {count} message{}", if count == 1 { "" } else { "s" }), 10.)
+                            widgets::label_text(format!("Thread // {count} message{}", if count == 1 { "" } else { "s" }), theme::text::SM)
                                 .text_color(theme::text_muted()),
                         )
                         .child(div().flex_1())
@@ -1018,8 +1020,7 @@ impl ChatView {
                             d.child(
                                 widgets::button("thread-reply", "Reply", widgets::ButtonStyle::Secondary, cx.listener(move |this, _, window, cx| {
                                     this.start_reply(&l, window, cx);
-                                }))
-                                .py_0p5(),
+                                })),
                             )
                         })
                         .child(icon_button("close-thread", "x", cx.listener(|this, _, _, cx| {
@@ -1035,7 +1036,7 @@ impl ChatView {
                         .overflow_y_scroll()
                         .py_1()
                         .when_some(quoted, |d, (name, body)| {
-                            d.child(div().px_3().py_1().text_xs().text_color(theme::text_dim()).child(format!("@{name}: {body}")))
+                            d.child(div().px_3().py_1().text_size(px(theme::text::MD)).text_color(theme::text_dim()).child(format!("@{name}: {body}")))
                         })
                         .children(rows),
                 )

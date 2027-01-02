@@ -94,9 +94,11 @@ struct DraggedTab {
 
 impl Render for DraggedTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        widgets::mono(11.)
+        widgets::mono(theme::text::SM)
+            .flex()
+            .items_center()
+            .h(px(theme::spacing::CONTROL_H))
             .px_2p5()
-            .py_1()
             .rounded_full()
             .bg(theme::surface_2())
             .shadow(theme::popover_shadow())
@@ -957,36 +959,22 @@ impl WatchPage {
                                 .when(shown, |d| d.bg(theme::accent_soft())),
                         )
                 });
-                div()
-                    .id(("watch-tab", pos))
+                widgets::tab(("watch-tab", pos), shown)
                     .track_focus(&handles[pos])
                     .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1p5()
-                    .h(px(30.))
-                    .px_2p5()
-                    .rounded_full()
-                    .border(px(2.))
-                    .border_color(gpui::transparent_black())
-                    .bg(if shown && motion.is_none() { theme::accent_soft() } else { gpui::transparent_black() })
-                    .when_some(motion, |d, (_, t)| d.left(px(dx)).opacity(t.opacity))
+                    .when_some(motion, |d, (_, t)| d.bg(gpui::transparent_black()).left(px(dx)).opacity(t.opacity))
                     .children(pill)
                     .when(!floating, |d| {
                         d.child(gpui::canvas(move |b, _, _| frog::set_tab(pos, b, dx), |_, _, _, _| {}).absolute().top(px(-2.)).left(px(-2.)).right(px(-2.)).bottom(px(-2.)))
                     })
-                    .text_color(if shown { theme::text() } else { theme::text_muted() })
-                    .cursor_pointer()
-                    .when(!shown, |d| d.hover(|s| s.bg(theme::hover()).text_color(theme::text())))
                     .focus_visible(|s| s.border_color(theme::accent()))
                     .when_some(look.live, |d, on| {
                         d.child(div().flex_none().size(px(6.)).rounded_full().opacity(label_opacity).bg(if on { theme::live() } else { theme::text_dim().opacity(0.5) }))
                     })
-                    .when(main, |d| d.child(widgets::icon("play").size_3().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
-                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .when(main, |d| d.child(widgets::icon("play").size_3p5().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
+                    .when(look.names.len() > 1, |d| d.child(widgets::icon("grid").size_3p5().opacity(label_opacity).text_color(if shown { theme::accent_ink() } else { theme::text_muted() })))
                     .child(
-                        widgets::mono(11.)
+                        widgets::mono(theme::text::SM)
                             .max_w(px(160.))
                             .opacity(label_opacity)
                             .when(shown, |d| d.font_weight(gpui::FontWeight::BOLD))
@@ -996,14 +984,15 @@ impl WatchPage {
                         div()
                             .id(("close-watch-tab", pos))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(px(16.))
+                            .size(px(theme::spacing::CONTROL_SM_H))
                             .opacity(label_opacity)
                             .rounded_full()
                             .text_color(if shown { theme::text_muted() } else { theme::text_dim() })
                             .hover(|s| s.text_color(theme::text()).bg(theme::hover()))
-                            .child(widgets::icon("x").size_3())
+                            .child(widgets::icon("x").size_3p5())
                             .tooltip(|_, cx| Tooltip::view(format!("Close tab ({}, or middle-click)", keys("⌘W", "Ctrl+W")), cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -1046,7 +1035,6 @@ impl WatchPage {
             .items_center()
             .gap_1()
             .p_1()
-            .px_2()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.strip_hovered = *hovered;
                 cx.notify();
@@ -1193,7 +1181,7 @@ impl WatchPage {
                         theme::text_dim()
                     };
                     d.child(div().flex_1())
-                        .child(widgets::mono(12.).text_color(hint_color).child(h))
+                        .child(widgets::mono(theme::text::MD).text_color(hint_color).child(h))
                 })
             }));
         Some(

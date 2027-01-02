@@ -226,12 +226,12 @@ impl SettingsPage {
                 .flex()
                 .items_center()
                 .gap_1()
-                .pl_2p5()
-                .pr_1p5()
-                .py_0p5()
+                .h(px(theme::spacing::CONTROL_SM_H))
+                .px_2()
                 .rounded_full()
                 .bg(theme::hover())
-                .text_sm()
+                .font_family(theme::mono_font())
+                .text_size(px(theme::text::SM))
                 .text_color(theme::text())
                 .child(p.clone())
                 .child(
@@ -249,7 +249,7 @@ impl SettingsPage {
             .flex()
             .items_center()
             .gap_2()
-            .child(text_field(&self.phrase_input, window, cx).w(px(220.)).h(px(theme::spacing::CONTROL_H)).px_2())
+            .child(text_field(&self.phrase_input, window, cx).w(px(240.)))
             .child(button("add-phrase", "Add", ButtonStyle::Secondary, cx.listener(|this, _, _, cx| {
                 let input = this.phrase_input.clone();
                 this.add_phrase(input, cx);

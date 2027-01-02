@@ -5,7 +5,7 @@ use gpui::{
 };
 use twitch::gql::{ChannelPage, VodItem};
 
-use super::cards::{self, media_card};
+use super::cards;
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
@@ -169,10 +169,11 @@ impl ProfilePage {
         }
         let history = &self.app_state.read(cx).history;
         let p = &page.profile;
+        let (_, w) = cards::media_columns(cards::column_width());
         div()
             .flex()
             .flex_wrap()
-            .gap_5()
+            .gap_4()
             .children(videos.iter().enumerate().map(|(i, v)| {
                 let resume = history.position(HistoryKind::Vod, &v.id);
                 let info = WatchInfo {
@@ -186,7 +187,7 @@ impl ProfilePage {
                     thumbnail: v.thumbnail.clone(),
                     start: resume.unwrap_or(0.0),
                 };
-                media_card(
+                cards::media_card_w(
                     ("vod", i),
                     v.thumbnail.clone(),
                     widgets::format_duration(v.length),
@@ -194,6 +195,7 @@ impl ProfilePage {
                     format!("{} · {} views · {}", v.game, widgets::format_count(v.views), widgets::relative_time(&v.created_at)),
                     resume.map(|r| (r / v.length.max(1.0)) as f32),
                     info,
+                    w,
                 )
             }))
             .into_any_element()
@@ -272,7 +274,7 @@ impl Render for ProfilePage {
                     .flex()
                     .flex_wrap()
                     .items_end()
-                    .gap_5()
+                    .gap_4()
                     .child(widgets::portrait(p.avatar.clone(), px(128.), live.is_some()))
                     .child(
                         div()
@@ -280,7 +282,7 @@ impl Render for ProfilePage {
                             .flex_col()
                             .flex_1()
                             .min_w(px(cards::fit_column(200.)))
-                            .gap_1p5()
+                            .gap_2()
                             .child(
                                 div()
                                     .flex()
@@ -298,19 +300,19 @@ impl Render for ProfilePage {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .text_sm()
+                                    .text_size(px(theme::text::LG))
                                     .text_color(theme::text())
                                     .child(widgets::live_badge())
                                     .child(widgets::fit_text("live-title", s.title.clone(), 1))
                                     .into_any_element(),
-                                None => div().text_sm().text_color(theme::text_dim()).child("Offline").into_any_element(),
+                                None => div().text_size(px(theme::text::LG)).text_color(theme::text_dim()).child("Offline").into_any_element(),
                             })
                             .when_some(live.as_ref().filter(|s| !s.tags.is_empty()), |d, s| d.child(cards::tag_chips(&s.tags))),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_6()
+                            .gap_4()
                             .child(stat("Followers", widgets::format_count(p.followers)))
                             .when_some(live.as_ref(), |d, s| d.child(stat("Viewers", widgets::format_count(s.viewers))))
                             .child(stat("Joined", p.created_at.get(..4).unwrap_or_default().to_string())),
@@ -343,6 +345,7 @@ impl Render for ProfilePage {
         );
 
         let date_w = (cards::column_width() - 30.).min(330.);
+        let (_, clip_w) = cards::media_columns(cards::column_width());
         let content: gpui::AnyElement = match self.tab {
             Tab::Videos => self.video_grid(&page.videos, &page, cx),
             Tab::Highlights => self.video_grid(&page.highlights, &page, cx),
@@ -350,7 +353,7 @@ impl Render for ProfilePage {
             Tab::Clips => div()
                 .flex()
                 .flex_wrap()
-                .gap_5()
+                .gap_4()
                 .children(page.clips.iter().enumerate().map(|(i, c)| {
                     let info = WatchInfo {
                         kind: HistoryKind::Clip,
@@ -363,7 +366,7 @@ impl Render for ProfilePage {
                         thumbnail: c.thumbnail.clone(),
                         start: 0.0,
                     };
-                    media_card(
+                    cards::media_card_w(
                         ("clip", i),
                         c.thumbnail.clone(),
                         widgets::format_duration(c.duration),
@@ -371,6 +374,7 @@ impl Render for ProfilePage {
                         format!("{} views · clipped by {} · {}", widgets::format_count(c.views), c.curator, widgets::relative_time(&c.created_at)),
                         None,
                         info,
+                        clip_w,
                     )
                 }))
                 .into_any_element(),
@@ -403,8 +407,8 @@ impl Render for ProfilePage {
                                     .flex_col()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(widgets::fit_text("seg-title", if seg.title.is_empty() { "Stream".to_string() } else { seg.title.clone() }, 1).text_sm().text_color(theme::text()))
-                                    .when(!seg.category.is_empty(), |d| d.child(div().text_xs().text_color(theme::text_muted()).child(seg.category.clone()))),
+                                    .child(widgets::fit_text("seg-title", if seg.title.is_empty() { "Stream".to_string() } else { seg.title.clone() }, 1).text_size(px(theme::text::LG)).text_color(theme::text()))
+                                    .when(!seg.category.is_empty(), |d| d.child(div().text_size(px(theme::text::MD)).text_color(theme::text_muted()).child(seg.category.clone()))),
                             )
                     }))
                     .into_any_element(),
@@ -415,12 +419,12 @@ impl Render for ProfilePage {
                 .gap_3()
                 .max_w(px(760.))
                 .child(widgets::section_title("Bio"))
-                .child(div().text_sm().text_color(theme::text()).child(if p.description.is_empty() { "No bio.".to_string() } else { p.description.clone() }))
+                .child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child(if p.description.is_empty() { "No bio.".to_string() } else { p.description.clone() }))
                 .when(!p.links.is_empty(), |d| d.child(widgets::section_title("Links")).child(cards::social_links("profile-link", &p.links)))
                 .child(widgets::section_title("Channel"))
-                .child(div().text_sm().text_color(theme::text_muted()).child(format!("Joined {} · {} followers", widgets::relative_time(&p.created_at), widgets::format_count(p.followers))))
+                .child(div().text_size(px(theme::text::MD)).text_color(theme::text_muted()).child(format!("Joined {} · {} followers", widgets::relative_time(&p.created_at), widgets::format_count(p.followers))))
                 .when_some(mark.filter(|m| !m.note.is_empty()), |d, m| {
-                    d.child(widgets::section_title("Your note")).child(div().text_sm().text_color(theme::text()).child(m.note))
+                    d.child(widgets::section_title("Your note")).child(div().text_size(px(theme::text::LG)).text_color(theme::text()).child(m.note))
                 })
                 .into_any_element(),
         };

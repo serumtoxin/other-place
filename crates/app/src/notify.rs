@@ -240,7 +240,7 @@ impl Notifier {
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .text_sm()
+                .text_size(px(theme::text::LG))
                 .text_color(theme::text())
                 .child(label)
                 .child(widgets::toggle(id, on, move |v, _, cx| {
@@ -270,7 +270,7 @@ impl Notifier {
                         .child(widgets::section_title(format!("Notifications · {name}")))
                         .child(check("notify-live", "When they go live".into(), prefs.live, |c, v| c.live = v))
                         .child(check("notify-game", "When they change game".into(), prefs.game_changes, |c, v| c.game_changes = v))
-                        .child(div().text_xs().text_color(theme::text_dim()).child("Checked every minute. Restarts and brief game switches are ignored.")),
+                        .child(div().text_size(px(theme::text::MD)).line_height(px(16.)).text_color(theme::text_dim()).child("Checked every minute. Restarts and brief game switches are ignored.")),
                 ),
             )
             .with_priority(5)
@@ -421,20 +421,20 @@ impl Render for Notifier {
                                     .gap_0p5()
                                     .child(if t.avatar.is_some() {
                                         widgets::fit_text("toast-title", t.title.clone(), 1)
-                                            .text_sm()
+                                            .text_size(px(theme::text::LG))
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(theme::text())
                                             .into_any_element()
                                     } else {
-                                        div().text_sm().font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).child(t.title.clone()).into_any_element()
+                                        div().text_size(px(theme::text::LG)).font_weight(gpui::FontWeight::BOLD).text_color(theme::text()).child(t.title.clone()).into_any_element()
                                     })
                                     .child(if t.avatar.is_some() {
                                         widgets::fit_text("toast-body", t.body.clone(), 1)
-                                            .text_xs()
+                                            .text_size(px(theme::text::MD))
                                             .text_color(theme::text_muted())
                                             .into_any_element()
                                     } else {
-                                        div().text_xs().text_color(theme::text_muted()).child(t.body.clone()).into_any_element()
+                                        div().text_size(px(theme::text::MD)).text_color(theme::text_muted()).child(t.body.clone()).into_any_element()
                                     }),
                             )
                             .when(!updating, |d| {
