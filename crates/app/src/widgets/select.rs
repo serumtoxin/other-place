@@ -19,6 +19,9 @@ pub struct Select {
     preview_fonts: bool,
     upwards: bool,
     compact: bool,
+    quiet: bool,
+    over_video: bool,
+    trigger_label: Option<SharedString>,
 }
 
 impl Select {
@@ -37,6 +40,9 @@ impl Select {
             preview_fonts: false,
             upwards: false,
             compact: false,
+            quiet: false,
+            over_video: false,
+            trigger_label: None,
         }
     }
 
@@ -60,6 +66,21 @@ impl Select {
         self.upwards = true;
         self
     }
+
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    pub fn over_video(mut self) -> Self {
+        self.over_video = true;
+        self
+    }
+
+    pub fn trigger_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.trigger_label = Some(label.into());
+        self
+    }
 }
 
 impl RenderOnce for Select {
@@ -67,14 +88,15 @@ impl RenderOnce for Select {
         let open = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let is_open = *open.read(cx);
         let label = self
-            .options
-            .iter()
-            .find(|(v, _)| *v == self.selected)
-            .map(|(_, l)| l.clone())
+            .trigger_label
+            .clone()
+            .or_else(|| self.options.iter().find(|(v, _)| *v == self.selected).map(|(_, l)| l.clone()))
             .unwrap_or_else(|| self.selected.clone());
         let width = self.width;
         let upwards = self.upwards;
         let compact = self.compact;
+        let quiet = self.quiet;
+        let over_video = self.over_video;
         let open_toggle = open.clone();
         let open_escape = open.clone();
         let open_close = open.clone();
@@ -87,7 +109,13 @@ impl RenderOnce for Select {
         let (click_focus, key_focus) = (focus_handle.clone(), focus_handle.clone());
         let key_open = open.clone();
         let key_dismiss = dismiss_key.clone();
-        let ink = if is_open { theme::on_marker() } else { theme::text() };
+        let ink = if is_open {
+            theme::on_marker()
+        } else if quiet && !over_video {
+            theme::text_muted()
+        } else {
+            theme::text()
+        };
         div()
             .id(self.id.clone())
             .relative()
@@ -113,8 +141,8 @@ impl RenderOnce for Select {
                     .when(compact, |d| {
                         d.gap_1()
                             .font_family(theme::mono_font())
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(11.))
+                            .font_weight(if quiet { FontWeight::NORMAL } else { FontWeight::BOLD })
+                            .text_size(px(if quiet { 12. } else { 11. }))
                             .bg(if is_open { theme::marker() } else { gpui::transparent_black() })
                             .when(!is_open, |d| d.hover(|s| s.bg(theme::hover())))
                     })
@@ -162,7 +190,11 @@ impl RenderOnce for Select {
                 let selected = self.selected.clone();
                 let menu = popover_surface("select-menu")
                     .when(!compact, |d| d.w(width))
-                    .when(compact, |d| d.min_w(px(120.)).font_family(theme::mono_font()).font_weight(FontWeight::BOLD))
+                    .when(compact, |d| {
+                        d.min_w(px(120.))
+                            .font_family(theme::mono_font())
+                            .font_weight(if quiet { FontWeight::NORMAL } else { FontWeight::BOLD })
+                    })
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .p(px(theme::spacing::POPOVER_MENU_PAD))
@@ -184,7 +216,7 @@ impl RenderOnce for Select {
                             .py_1()
                             .rounded(theme::radius_sm())
                             .when(!compact, |d| d.text_sm())
-                            .when(compact, |d| d.text_size(px(11.)).whitespace_nowrap())
+                            .when(compact, |d| d.text_size(px(if quiet { 12. } else { 11. })).whitespace_nowrap())
                             .text_color(if is_sel { theme::on_accent() } else { theme::text() })
                             .when(is_sel, |d| d.bg(theme::accent()))
                             .cursor_pointer()
