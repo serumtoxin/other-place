@@ -579,7 +579,7 @@ fn receipt(entries: &[crate::userdata::HistoryEntry]) -> gpui::Div {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x_6()
+        .gap_x_4()
         .gap_y_2()
         .px_2()
         .py_2()
