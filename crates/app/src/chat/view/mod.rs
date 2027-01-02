@@ -19,6 +19,7 @@ use gpui::{
 use twitch::chat::{ChatEvent, RoomState};
 use twitch::helix::User;
 
+use super::history::HistoryCursor;
 use super::hub::ChatHub;
 use super::line_element::{LineShared, LineStyle};
 use super::live::{LiveChanged, LiveTracker, login_key};
@@ -114,8 +115,8 @@ pub struct ChatView {
     user_card: Option<UserCard>,
     room_state: RoomState,
     chatters: Vec<String>,
-    sent: Vec<String>,
-    sent_index: Option<usize>,
+    history: HistoryCursor,
+    recalling: bool,
     reply_to: Option<twitch::chat::ReplyTarget>,
     menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     thread: Option<String>,
@@ -251,8 +252,8 @@ impl ChatView {
             user_card: None,
             room_state: RoomState::default(),
             chatters: Vec::new(),
-            sent: Vec::new(),
-            sent_index: None,
+            history: HistoryCursor::default(),
+            recalling: false,
             reply_to: None,
             menu: None,
             thread: None,
