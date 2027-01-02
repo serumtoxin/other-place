@@ -51,9 +51,9 @@ impl ChatView {
                 } else {
                     let current = self.input.read(cx).text().to_string();
                     let next = if up {
-                        self.history.up(ChatHistory::global(cx), &current)
+                        self.history.up(ChatHistory::global(cx), &self.channel, &current)
                     } else {
-                        self.history.down(ChatHistory::global(cx))
+                        self.history.down(ChatHistory::global(cx), &self.channel)
                     };
                     if let Some(text) = next {
                         self.recalling = true;
@@ -110,7 +110,7 @@ impl ChatView {
                 ChatHub::global(cx).read(cx).send(&channel, &text, reply);
             }
         }
-        ChatHistory::global_mut(cx).push(&text);
+        ChatHistory::global_mut(cx).push(&self.channel, &text);
         self.history.reset();
         self.completion = None;
         self.input.update(cx, |i, cx| i.set_text("", cx));

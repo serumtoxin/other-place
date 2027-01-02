@@ -460,6 +460,7 @@ impl ChatView {
         self.room_id = self.rooms.get(channel).cloned();
         self.room_state = RoomState::default();
         self.picker = None;
+        self.history.reset();
         cx.notify();
     }
 }
