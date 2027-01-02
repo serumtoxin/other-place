@@ -59,6 +59,7 @@ fn main() {
         themes::register_fonts(cx);
         widgets::input::bind_keys(cx);
         chat::view::bind_keys(cx);
+        chat::history::init(cx);
         player_view::bind_keys(cx);
         root::bind_keys(cx);
         pages::tv::bind_keys(cx);

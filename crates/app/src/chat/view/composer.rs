@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::{ChatView, Completion, CompletionItem};
+use crate::chat::history::ChatHistory;
 use crate::chat::hub::ChatHub;
 use crate::chat::message::{self, ChatLine};
 use crate::chat::picker::{EmotePicker, PickerEvent};
@@ -24,7 +25,10 @@ impl ChatView {
     ) {
         match ev {
             InputEvent::Changed => {
-                self.sent_index = None;
+                if std::mem::take(&mut self.recalling) {
+                    return;
+                }
+                self.history.edited();
                 self.update_completion(cx);
             }
             InputEvent::Submit => self.submit(window, cx),
@@ -44,17 +48,18 @@ impl ChatView {
                     let n = c.items.len();
                     c.selected = if up { (c.selected + n - 1) % n } else { (c.selected + 1) % n };
                     cx.notify();
-                } else if !self.sent.is_empty() {
-                    let idx = match (self.sent_index, up) {
-                        (None, true) => Some(self.sent.len() - 1),
-                        (None, false) => None,
-                        (Some(i), true) => Some(i.saturating_sub(1)),
-                        (Some(i), false) => (i + 1 < self.sent.len()).then_some(i + 1),
+                } else {
+                    let current = self.input.read(cx).text().to_string();
+                    let next = if up {
+                        self.history.up(ChatHistory::global(cx), &current)
+                    } else {
+                        self.history.down(ChatHistory::global(cx))
                     };
-                    let text = idx.map(|i| self.sent[i].clone()).unwrap_or_default();
-                    input.update(cx, |i, cx| i.set_text(text, cx));
-                    self.sent_index = idx;
-                    self.completion = None;
+                    if let Some(text) = next {
+                        self.recalling = true;
+                        input.update(cx, |i, cx| i.set_text(text, cx));
+                        self.completion = None;
+                    }
                 }
             }
             InputEvent::Escape => {
@@ -105,11 +110,8 @@ impl ChatView {
                 ChatHub::global(cx).read(cx).send(&channel, &text, reply);
             }
         }
-        self.sent.push(text);
-        if self.sent.len() > 100 {
-            self.sent.remove(0);
-        }
-        self.sent_index = None;
+        ChatHistory::global_mut(cx).push(&text);
+        self.history.reset();
         self.completion = None;
         self.input.update(cx, |i, cx| i.set_text("", cx));
         self.list.scroll_to(gpui::ListOffset { item_ix: self.lines.len(), offset_in_item: px(0.) });
