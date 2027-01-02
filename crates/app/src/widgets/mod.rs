@@ -15,7 +15,7 @@ pub use controls::{
     icon_button_on_picture_tinted, icon_button_sm, icon_button_sm_tinted, icon_button_tinted,
     orb_button, tab, tabs, toggle, toggle_button,
 };
-pub use popover::{Popover, menu_item, menu_row, popover_surface};
+pub use popover::{Popover, menu_item, menu_row, menu_row_selected, popover_surface};
 pub use primitives::{
     avatar, badge, chip, display_text, empty_state, empty_state_with, figure, following_badge,
     framed_img, icon, img_id, label_text, lcd, link_chip, live_avatar, live_badge, media_label,

@@ -149,8 +149,7 @@ impl RenderOnce for Popover {
     }
 }
 
-/// Shared row geometry for every menu, dropdown option and suggestion list.
-pub fn menu_row(id: impl Into<ElementId>) -> Stateful<Div> {
+fn menu_row_frame(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -164,7 +163,17 @@ pub fn menu_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .font_family(theme::mono_font())
         .text_size(px(theme::text::MD))
         .text_color(theme::text())
-        .hover(|s| s.bg(theme::accent_soft()))
+}
+
+/// Shared row geometry for every menu, dropdown option and suggestion list.
+pub fn menu_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    menu_row_frame(id).hover(|s| s.bg(theme::accent_soft()))
+}
+
+/// Shared row geometry for the selected row of a dropdown or picker: hover must
+/// not replace its solid accent background with the soft hover tint.
+pub fn menu_row_selected(id: impl Into<ElementId>) -> Stateful<Div> {
+    menu_row_frame(id)
 }
 
 /// Standardized row item for context menus and dropdown action lists.
