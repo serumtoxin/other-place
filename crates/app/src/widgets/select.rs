@@ -20,6 +20,7 @@ pub struct Select {
     upwards: bool,
     compact: bool,
     quiet: bool,
+    over_video: bool,
     trigger_label: Option<SharedString>,
 }
 
@@ -40,6 +41,7 @@ impl Select {
             upwards: false,
             compact: false,
             quiet: false,
+            over_video: false,
             trigger_label: None,
         }
     }
@@ -70,6 +72,11 @@ impl Select {
         self
     }
 
+    pub fn over_video(mut self) -> Self {
+        self.over_video = true;
+        self
+    }
+
     pub fn trigger_label(mut self, label: impl Into<SharedString>) -> Self {
         self.trigger_label = Some(label.into());
         self
@@ -89,6 +96,7 @@ impl RenderOnce for Select {
         let upwards = self.upwards;
         let compact = self.compact;
         let quiet = self.quiet;
+        let over_video = self.over_video;
         let open_toggle = open.clone();
         let open_escape = open.clone();
         let open_close = open.clone();
@@ -103,7 +111,7 @@ impl RenderOnce for Select {
         let key_dismiss = dismiss_key.clone();
         let ink = if is_open {
             theme::on_marker()
-        } else if quiet {
+        } else if quiet && !over_video {
             theme::text_muted()
         } else {
             theme::text()

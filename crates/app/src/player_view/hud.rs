@@ -64,12 +64,12 @@ impl PlayerView {
                             move |v, _, cx| this.update(cx, |p, cx| p.set_volume(v, cx))
                         },
                     ))
-                    .when(s.is_live, |d| d.child(components::live_status(&s, true)))
+                    .when(s.is_live, |d| d.child(components::live_status(&s, true, true)))
                     .when_some(position_text, |d, t| d.child(div().ml_2().text_xs().text_color(theme::text()).child(t)))
                     .child(div().flex_1())
                     .children(components::vod_muted_badge(&s, true))
-                    .children(components::ad_blocked_badge(&s.ads, true))
-                    .children(components::quality_select(&s.qualities, current_q, move |q, _, cx| {
+                    .children(components::ad_blocked_badge(&s.ads, true, true))
+                    .children(components::quality_select(&s.qualities, current_q, true, move |q, _, cx| {
                         this.update(cx, |p, cx| p.set_quality(&q, cx));
                     }))
                     .when(!self.in_pip, |d| {

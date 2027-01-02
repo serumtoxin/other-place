@@ -169,7 +169,7 @@ impl ConsoleView {
         let overlay_chat = self.pv.upgrade().and_then(|pv| pv.read(cx).overlay_chat);
 
         let middle = if s.is_live {
-            components::live_status(&s, false).into_any_element()
+            components::live_status(&s, false, floating).into_any_element()
         } else {
             div()
                 .flex()
@@ -281,15 +281,14 @@ impl ConsoleView {
                     .map(|v| (SharedString::from(*v), SharedString::from(format!("{v}×"))))
                     .collect();
                 let current = format!("{}", (self.player.speed() * 100.0).round() / 100.0);
-                d.child(
-                    Select::new("speed", speeds, current, move |v, _, _| {
-                        player.set_speed(v.parse().unwrap_or(1.0));
-                    })
-                    .compact()
-                    .quiet(),
-                )
+                let speed = Select::new("speed", speeds, current, move |v, _, _| {
+                    player.set_speed(v.parse().unwrap_or(1.0));
+                })
+                .compact()
+                .quiet();
+                d.child(if floating { speed.over_video() } else { speed })
             })
-            .children(components::quality_select(&s.qualities, current_q, move |q, _, cx| {
+            .children(components::quality_select(&s.qualities, current_q, floating, move |q, _, cx| {
                 pv.update(cx, |p, cx| p.set_quality(&q, cx)).ok();
             }))
             .child(components::mode_buttons(

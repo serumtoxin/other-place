@@ -43,6 +43,7 @@ pub fn volume_control(
 pub fn quality_select(
     qualities: &[String],
     current: impl Into<SharedString>,
+    over_video: bool,
     on_select: impl Fn(SharedString, &mut Window, &mut App) + 'static,
 ) -> Option<Select> {
     let options = quality_options(qualities);
@@ -55,11 +56,20 @@ pub fn quality_select(
         .find(|(value, _)| *value == current)
         .map(|(_, label)| quality_short_label(label))
         .unwrap_or_else(|| current.clone());
-    Some(Select::new("quality", options, current, on_select).compact().quiet().trigger_label(short))
+    let select = Select::new("quality", options, current, on_select).compact().quiet().trigger_label(short);
+    Some(if over_video { select.over_video() } else { select })
+}
+
+fn status_ink(over_video: bool) -> Hsla {
+    if over_video {
+        theme::text()
+    } else {
+        theme::text_muted()
+    }
 }
 
 /// Ad-block notice in the player bar's quiet status style.
-pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
+pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool, over_video: bool) -> Option<Div> {
     if !ads.showing_ad {
         return None;
     }
@@ -74,14 +84,15 @@ pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
             _ => "Blocking ad…".to_string(),
         }
     };
+    let ink = status_ink(over_video);
     Some(
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1p5()
-            .text_color(theme::text_muted())
-            .child(icon("shield").size_3p5())
+            .text_color(ink)
+            .child(icon("shield").size_3p5().text_color(ink))
             .child(widgets::mono(12.).child(label)),
     )
 }
@@ -103,25 +114,26 @@ fn live_status_text(status: &Status) -> Option<LiveStatusText> {
 
 const LATENCY_MIN_W: f32 = 44.;
 
-fn latency_label(latency: f64) -> Stateful<Div> {
+fn latency_label(latency: f64, ink: Hsla) -> Stateful<Div> {
     let text = format!("{latency:.1}s");
     let tip: SharedString = format!("{text} behind live").into();
     widgets::mono(12.)
         .id("live-latency")
         .flex_none()
         .min_w(px(LATENCY_MIN_W))
-        .text_color(theme::text_muted())
+        .text_color(ink)
         .child(text)
         .tooltip(move |_, cx| Tooltip::view(tip.clone(), cx))
 }
 
 /// Live stream status: latency or state text in a quiet style, plus optional ad-blocked notice.
-pub fn live_status(status: &Status, compact: bool) -> Div {
+pub fn live_status(status: &Status, compact: bool, over_video: bool) -> Div {
+    let ink = status_ink(over_video);
     let content = match live_status_text(status) {
-        Some(LiveStatusText::State(label)) => Some(
-            widgets::mono(12.).flex_none().text_color(theme::text_muted()).child(label).into_any_element(),
-        ),
-        Some(LiveStatusText::Latency(latency)) => Some(latency_label(latency).into_any_element()),
+        Some(LiveStatusText::State(label)) => {
+            Some(widgets::mono(12.).flex_none().text_color(ink).child(label).into_any_element())
+        }
+        Some(LiveStatusText::Latency(latency)) => Some(latency_label(latency, ink).into_any_element()),
         None => None,
     };
     let row = if compact {
@@ -133,7 +145,7 @@ pub fn live_status(status: &Status, compact: bool) -> Div {
     if compact {
         row
     } else {
-        row.children(ad_blocked_badge(&status.ads, false)).child(div().flex_1())
+        row.children(ad_blocked_badge(&status.ads, false, over_video)).child(div().flex_1())
     }
 }
 
