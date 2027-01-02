@@ -9,32 +9,14 @@ use player::{AdStatus, PlaybackState, Status};
 use crate::theme;
 use crate::widgets::{self, Select, Slider, Tooltip, icon};
 
-/// The player bar keeps its compact 17px status pill; shared chips and badges
-/// are 22px pills. Pinned here so a shared widget change never alters the bar.
-fn bar_badge(lead: Option<gpui::AnyElement>, text: impl Into<SharedString>, color: impl Into<Hsla>) -> Div {
-    let color: Hsla = color.into();
-    let tint = if color.s < 0.15 { theme::text_muted() } else { theme::readable_on(color, theme::bg(), 5.4) };
-    widgets::mono(10.)
-        .flex()
-        .flex_none()
-        .items_center()
-        .when(lead.is_some(), |d| d.gap(px(4.)))
-        .px(px(7.))
-        .h(px(17.))
-        .rounded_full()
-        .bg(tint.opacity(if theme::is_light() { 0.12 } else { 0.18 }))
-        .text_color(tint)
-        .children(lead)
-        .child(SharedString::from(text.into().to_lowercase()))
-}
-
-fn bar_live_badge() -> Div {
-    bar_badge(Some(div().size(px(5.)).rounded_full().bg(theme::live()).into_any_element()), "live", theme::live())
-}
-
 /// Formats raw quality variant names into `(value, display_label)` options for `Select`.
 pub fn quality_options(names: &[String]) -> Vec<(SharedString, SharedString)> {
     names.iter().map(|q| (SharedString::from(q.clone()), SharedString::from(q.replace('_', " ")))).collect()
+}
+
+/// Shortens a quality display label for the closed selector.
+pub fn quality_short_label(label: &str) -> SharedString {
+    SharedString::from(label.replace(" (source)", ""))
 }
 
 /// Mute icon button paired with a horizontal volume slider.
@@ -61,24 +43,39 @@ pub fn volume_control(
 pub fn quality_select(
     qualities: &[String],
     current: impl Into<SharedString>,
+    over_video: bool,
     on_select: impl Fn(SharedString, &mut Window, &mut App) + 'static,
 ) -> Option<Select> {
     let options = quality_options(qualities);
     if options.is_empty() {
         return None;
     }
-    Some(Select::new("quality", options, current, on_select).compact())
+    let current: SharedString = current.into();
+    let short = options
+        .iter()
+        .find(|(value, _)| *value == current)
+        .map(|(_, label)| quality_short_label(label))
+        .unwrap_or_else(|| current.clone());
+    let select = Select::new("quality", options, current, on_select).compact().quiet().trigger_label(short);
+    Some(if over_video { select.over_video() } else { select })
 }
 
-/// Ad-block indicator badge (detailed shield pill for compact HUD, concise marker pill for console).
-pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
+fn status_ink(over_video: bool) -> Hsla {
+    if over_video {
+        theme::text()
+    } else {
+        theme::text_muted()
+    }
+}
+
+/// Ad-block notice in the player bar's quiet status style.
+pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool, over_video: bool) -> Option<Div> {
     if !ads.showing_ad {
         return None;
     }
-    if !detailed {
-        return Some(bar_badge(None, "Ad blocked", theme::marker()));
-    }
-    let label = if ads.all_backups_ad_laden {
+    let label = if !detailed {
+        "ad blocked".to_string()
+    } else if ads.all_backups_ad_laden {
         "Blocking ad (all backups have ads, waiting…)".to_string()
     } else {
         match (&ads.backup_player_type, ads.stripping_segments) {
@@ -87,52 +84,69 @@ pub fn ad_blocked_badge(ads: &AdStatus, detailed: bool) -> Option<Div> {
             _ => "Blocking ad…".to_string(),
         }
     };
+    let ink = status_ink(over_video);
     Some(
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_1()
-            .px_2()
-            .py_0p5()
-            .rounded(theme::radius_sm())
-            .bg(theme::accent_soft())
-            .text_xs()
-            .text_color(theme::text())
-            .child(icon("shield").size_3p5().text_color(theme::success()))
-            .child(label),
+            .gap_1p5()
+            .text_color(ink)
+            .child(icon("shield").size_3p5().text_color(ink))
+            .child(widgets::mono(12.).child(label)),
     )
 }
 
-/// Live stream status indicator (`live` badge + latency/state text + optional ad-blocked pill).
-pub fn live_status(status: &Status, compact: bool) -> Div {
-    if compact {
-        return div()
-            .ml_2()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(bar_live_badge())
-            .when_some(status.latency, |d, l| {
-                d.child(div().text_xs().text_color(theme::text_muted()).child(format!("{l:.1}s delay")))
-            });
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LiveStatusText {
+    State(&'static str),
+    Latency(f64),
+}
+
+fn live_status_text(status: &Status) -> Option<LiveStatusText> {
+    match status.state {
+        PlaybackState::Loading => Some(LiveStatusText::State("Connecting…")),
+        PlaybackState::Buffering => Some(LiveStatusText::State("Buffering…")),
+        PlaybackState::Paused => Some(LiveStatusText::State("Paused")),
+        _ => status.latency.map(LiveStatusText::Latency),
     }
-    let behind = status.latency.unwrap_or(0.0);
-    let text = match status.state {
-        PlaybackState::Loading => "Connecting…".into(),
-        PlaybackState::Buffering => "Buffering…".into(),
-        PlaybackState::Paused => "Paused".into(),
-        _ if status.latency.is_some() => format!("{behind:.1}s behind"),
-        _ => String::new(),
+}
+
+const LATENCY_MIN_W: f32 = 44.;
+
+fn latency_label(latency: f64, ink: Hsla) -> Stateful<Div> {
+    let text = format!("{latency:.1}s");
+    let tip: SharedString = format!("{text} behind live").into();
+    widgets::mono(12.)
+        .id("live-latency")
+        .flex_none()
+        .min_w(px(LATENCY_MIN_W))
+        .text_color(ink)
+        .child(text)
+        .tooltip(move |_, cx| Tooltip::view(tip.clone(), cx))
+}
+
+/// Live stream status: latency or state text in a quiet style, plus optional ad-blocked notice.
+pub fn live_status(status: &Status, compact: bool, over_video: bool) -> Div {
+    let ink = status_ink(over_video);
+    let content = match live_status_text(status) {
+        Some(LiveStatusText::State(label)) => {
+            Some(widgets::mono(12.).flex_none().text_color(ink).child(label).into_any_element())
+        }
+        Some(LiveStatusText::Latency(latency)) => Some(latency_label(latency, ink).into_any_element()),
+        None => None,
     };
-    div()
-        .flex()
-        .flex_1()
-        .items_center()
-        .gap_3()
-        .child(bar_live_badge())
-        .child(widgets::mono(12.).flex_none().font_weight(FontWeight::BOLD).text_color(theme::text()).child(text))
-        .children(ad_blocked_badge(&status.ads, false))
-        .child(div().flex_1())
+    let row = if compact {
+        div().ml_2().flex().items_center().gap_1()
+    } else {
+        div().flex().flex_1().items_center().gap_3()
+    };
+    let row = row.children(content);
+    if compact {
+        row
+    } else {
+        row.children(ad_blocked_badge(&status.ads, false, over_video)).child(div().flex_1())
+    }
 }
 
 /// Converts VOD muted `(start, end)` ranges into seekbar highlight spans.
@@ -163,7 +177,7 @@ pub fn vod_muted_badge(status: &Status, detailed: bool) -> Option<Stateful<Div>>
     if !detailed {
         let tint = theme::readable_on(theme::danger(), theme::bg(), 4.5);
         return Some(
-            bar_badge(
+            widgets::badge(
                 Some(icon("volume-x").size(px(10.)).text_color(tint).into_any_element()),
                 "muted",
                 theme::danger(),
@@ -259,7 +273,30 @@ pub fn mode_buttons(
 mod tests {
     use std::sync::Arc;
 
-    use super::{quality_options, vod_scrub_label, vod_time_range};
+    use super::{LiveStatusText, live_status_text, quality_options, quality_short_label, vod_scrub_label, vod_time_range};
+    use player::{PlaybackState, Status};
+
+    fn status(state: PlaybackState, latency: Option<f64>) -> Status {
+        Status {
+            state,
+            error: None,
+            is_live: true,
+            position: 0.0,
+            duration: None,
+            buffered: 0.0,
+            qualities: Vec::new(),
+            quality: None,
+            ads: player::AdStatus::default(),
+            latency,
+            video_size: None,
+            dropped_frames: 0,
+            decoded_frames: 0,
+            decoder: None,
+            volume: 1.0,
+            muted: false,
+            muted_segments: std::sync::Arc::from([]),
+        }
+    }
 
     #[test]
     fn quality_options_replaces_underscores() {
@@ -269,6 +306,24 @@ mod tests {
         assert_eq!(opts[0].1.as_ref(), "1080p60");
         assert_eq!(opts[1].0.as_ref(), "audio_only");
         assert_eq!(opts[1].1.as_ref(), "audio only");
+    }
+
+    #[test]
+    fn quality_short_label_drops_only_the_source_suffix() {
+        assert_eq!(quality_short_label("1080p (source)").as_ref(), "1080p");
+        assert_eq!(quality_short_label("1080p60 (source)").as_ref(), "1080p60");
+        assert_eq!(quality_short_label("720p60").as_ref(), "720p60");
+        assert_eq!(quality_short_label("audio only").as_ref(), "audio only");
+    }
+
+    #[test]
+    fn live_status_shows_state_words_then_the_latency_number_alone() {
+        assert_eq!(live_status_text(&status(PlaybackState::Loading, Some(0.8))), Some(LiveStatusText::State("Connecting…")));
+        assert_eq!(live_status_text(&status(PlaybackState::Buffering, Some(0.8))), Some(LiveStatusText::State("Buffering…")));
+        assert_eq!(live_status_text(&status(PlaybackState::Paused, Some(0.8))), Some(LiveStatusText::State("Paused")));
+        assert_eq!(live_status_text(&status(PlaybackState::Playing, Some(0.8))), Some(LiveStatusText::Latency(0.8)));
+        assert_eq!(live_status_text(&status(PlaybackState::Playing, Some(12.34))), Some(LiveStatusText::Latency(12.34)));
+        assert_eq!(live_status_text(&status(PlaybackState::Playing, None)), None);
     }
 
     #[test]
