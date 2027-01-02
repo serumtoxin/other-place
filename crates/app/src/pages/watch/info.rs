@@ -197,6 +197,7 @@ impl WatchPage {
                     login,
                     display_name: info.channel_name,
                     avatar,
+                    avatar_size: px(if vertical { 40. } else { 52. }),
                     is_live: is_live && stream.is_some(),
                     partner,
                     following,

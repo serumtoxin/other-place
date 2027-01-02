@@ -173,6 +173,7 @@ impl TvPage {
                     login: s.login,
                     display_name: s.display_name,
                     avatar: s.avatar,
+                    avatar_size: px(46.),
                     is_live: true,
                     partner: false,
                     following: false,

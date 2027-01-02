@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, ParentElement, SharedString,
+    AnyElement, App, Div, ElementId, InteractiveElement, ParentElement, Pixels, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 
@@ -13,6 +13,7 @@ pub struct ChannelInfo {
     pub login: String,
     pub display_name: String,
     pub avatar: String,
+    pub avatar_size: Pixels,
     pub is_live: bool,
     pub partner: bool,
     pub following: bool,
@@ -39,7 +40,7 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_3()
+        .gap_4()
         .flex_1()
         .min_w(px(240.))
         .child(
@@ -47,7 +48,7 @@ pub fn channel_identity(info: &ChannelInfo) -> Div {
                 .id(ElementId::Name(SharedString::from(format!("{prefix}-avatar"))))
                 .flex_none()
                 .cursor_pointer()
-                .child(widgets::live_avatar(info.avatar.clone(), px(36.), info.is_live))
+                .child(widgets::live_avatar(info.avatar.clone(), info.avatar_size, info.is_live))
                 .on_click(open_profile.clone()),
         )
         .child(
@@ -149,7 +150,6 @@ pub fn channel_info_bar(
         .flex_none()
         .flex_wrap()
         .items_center()
-        .justify_end()
         .gap_x_4()
         .gap_y_2()
         .px_4()
@@ -173,9 +173,8 @@ pub fn channel_info_bar(
     bar.child(channel_identity(&info)).child(
         div()
             .flex()
-            .flex_none()
             .flex_wrap()
-            .max_w_full()
+            .min_w_0()
             .items_center()
             .gap_x_4()
             .gap_y_2()

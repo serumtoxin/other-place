@@ -5,7 +5,7 @@ use gpui::{
 };
 use twitch::gql::{ChannelPage, VodItem};
 
-use super::cards::{self, media_card};
+use super::cards;
 use crate::nav::{self, NavRequest};
 use crate::player_view::WatchInfo;
 use crate::runtime;
@@ -169,6 +169,7 @@ impl ProfilePage {
         }
         let history = &self.app_state.read(cx).history;
         let p = &page.profile;
+        let (_, w) = cards::media_columns(cards::column_width());
         div()
             .flex()
             .flex_wrap()
@@ -186,7 +187,7 @@ impl ProfilePage {
                     thumbnail: v.thumbnail.clone(),
                     start: resume.unwrap_or(0.0),
                 };
-                media_card(
+                cards::media_card_w(
                     ("vod", i),
                     v.thumbnail.clone(),
                     widgets::format_duration(v.length),
@@ -194,6 +195,7 @@ impl ProfilePage {
                     format!("{} · {} views · {}", v.game, widgets::format_count(v.views), widgets::relative_time(&v.created_at)),
                     resume.map(|r| (r / v.length.max(1.0)) as f32),
                     info,
+                    w,
                 )
             }))
             .into_any_element()
@@ -343,6 +345,7 @@ impl Render for ProfilePage {
         );
 
         let date_w = (cards::column_width() - 30.).min(330.);
+        let (_, clip_w) = cards::media_columns(cards::column_width());
         let content: gpui::AnyElement = match self.tab {
             Tab::Videos => self.video_grid(&page.videos, &page, cx),
             Tab::Highlights => self.video_grid(&page.highlights, &page, cx),
@@ -363,7 +366,7 @@ impl Render for ProfilePage {
                         thumbnail: c.thumbnail.clone(),
                         start: 0.0,
                     };
-                    media_card(
+                    cards::media_card_w(
                         ("clip", i),
                         c.thumbnail.clone(),
                         widgets::format_duration(c.duration),
@@ -371,6 +374,7 @@ impl Render for ProfilePage {
                         format!("{} views · clipped by {} · {}", widgets::format_count(c.views), c.curator, widgets::relative_time(&c.created_at)),
                         None,
                         info,
+                        clip_w,
                     )
                 }))
                 .into_any_element(),

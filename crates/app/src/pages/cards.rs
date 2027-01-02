@@ -353,6 +353,19 @@ pub fn render_streamer_menu(
         .into_any_element()
 }
 
+pub fn media_columns(width: f32) -> (usize, f32) {
+    let gap = 16.;
+    let tile = |n: usize| (width - gap * n.saturating_sub(1) as f32) / n as f32;
+    let mut n = (((width + gap) / (280. + gap)).round() as usize).max(1);
+    while n > 1 && tile(n) < 208. {
+        n -= 1;
+    }
+    while tile(n) > 340. {
+        n += 1;
+    }
+    (n, tile(n))
+}
+
 pub fn media_card(
     id: impl Into<ElementId>,
     thumb: String,
@@ -362,7 +375,19 @@ pub fn media_card(
     progress: Option<f32>,
     info: WatchInfo,
 ) -> impl IntoElement {
-    let w = fit_column(280.);
+    media_card_w(id, thumb, badge, title, subtitle, progress, info, fit_column(280.))
+}
+
+pub fn media_card_w(
+    id: impl Into<ElementId>,
+    thumb: String,
+    badge: String,
+    title: String,
+    subtitle: String,
+    progress: Option<f32>,
+    info: WatchInfo,
+    w: f32,
+) -> impl IntoElement {
     div()
         .id(id)
         .w(px(w))

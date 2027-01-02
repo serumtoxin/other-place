@@ -143,12 +143,12 @@ pub fn portrait(url: impl Into<SharedString>, size: Pixels, live: bool) -> Div {
         .child(avatar_inner(url.into(), size))
         .when(live, |d| {
             d.child(
-                div().absolute().left_0().right_0().bottom(px(-11.)).flex().justify_center().child(
-                    mono(theme::text::SM)
+                div().absolute().left_0().right_0().bottom(px(-8.)).flex().justify_center().child(
+                    mono(9.5)
                         .flex()
                         .items_center()
-                        .h(px(theme::spacing::CONTROL_SM_H))
-                        .px_2()
+                        .h(px(16.))
+                        .px(px(6.))
                         .rounded_full()
                         .bg(theme::live())
                         .text_color(theme::on_media())
